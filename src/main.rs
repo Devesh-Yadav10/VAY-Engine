@@ -1,0 +1,355 @@
+use eframe::egui::{self, Color32 as C, Vec2 as Size};
+use glam::Vec2;
+use rodio::{OutputStream, OutputStreamHandle, Source};
+use std::time::Duration;
+use vay_engine::*;
+
+const BOARD: &str = include_str!("../assets/board.json");
+const SCRIPT: &str = include_str!("../assets/launch.lua");
+const LOCAL: &str = "scene.local.json";
+const MINT: C = C::from_rgb(73, 242, 199);
+const GOLD: C = C::from_rgb(255, 188, 83);
+const INK: C = C::from_rgb(10, 16, 30);
+
+struct DropLab {
+    scene: Scene,
+    sim: Simulation,
+    launch: mlua::Function,
+    _lua: mlua::Lua,
+    audio: Option<(OutputStream, OutputStreamHandle)>,
+    sound: bool,
+    edit: bool,
+    paused: bool,
+    score: u32,
+    shots: u32,
+    status: String,
+}
+fn points(x: f32) -> u32 {
+    [10, 25, 100, 25, 10][((x / WIDTH * 5.) as usize).min(4)]
+}
+impl DropLab {
+    fn new() -> Self {
+        Self::with_audio(OutputStream::try_default().ok())
+    }
+    fn with_audio(audio: Option<(OutputStream, OutputStreamHandle)>) -> Self {
+        let scene = Scene::parse(BOARD).unwrap();
+        let lua = mlua::Lua::new();
+        let launch = lua.load(SCRIPT).eval().unwrap();
+        Self {
+            sim: Simulation::new(&scene),
+            scene,
+            launch,
+            _lua: lua,
+            audio,
+            sound: true,
+            edit: false,
+            paused: false,
+            score: 0,
+            shots: 0,
+            status: String::new(),
+        }
+    }
+    fn reset(&mut self) {
+        self.sim = Simulation::new(&self.scene);
+        self.score = 0;
+        self.shots = 0;
+        self.paused = false;
+    }
+    fn tone(&self, hz: f32) {
+        if self.sound {
+            if let Some((_, handle)) = &self.audio {
+                let wave = rodio::source::SineWave::new(hz)
+                    .take_duration(Duration::from_millis(105))
+                    .fade_in(Duration::from_millis(6))
+                    .amplify(0.055);
+                let _ = handle.play_raw(wave);
+            }
+        }
+    }
+    fn fire(&mut self, x: f32) {
+        match self.launch.call::<f32>(x) {
+            Ok(v) if self.sim.launch(x, v) => {
+                self.shots += 1;
+                self.tone(330.);
+            }
+            Ok(_) => self.status = "Launch rejected. Check velocity or ball limit.".into(),
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+    fn load(&mut self) {
+        match std::fs::read_to_string(LOCAL)
+            .map_err(|e| e.to_string())
+            .and_then(|s| Scene::parse(&s))
+        {
+            Ok(s) => {
+                self.scene = s;
+                self.reset();
+                self.status = "Loaded local scene".into()
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(16.);
+        ui.colored_label(MINT, "V A Y    /    0.1");
+        ui.heading("Drop Lab");
+        ui.add_space(12.);
+        ui.label("SCORE");
+        ui.label(
+            egui::RichText::new(format!("{:06}", self.score))
+                .size(32.)
+                .monospace()
+                .color(GOLD),
+        );
+        ui.label(format!(
+            "{} drops    {} in play",
+            self.shots,
+            self.sim.active()
+        ));
+        ui.add_space(12.);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!self.edit, "Play").clicked() {
+                self.edit = false;
+            }
+            if ui.selectable_label(self.edit, "Edit pegs").clicked() {
+                self.edit = true;
+            }
+        });
+        ui.label(if self.edit {
+            "Click empty space to add a peg. Click a peg to remove it. Changes reset the round."
+        } else {
+            "Click to drop a ball. Aim for the gold lane. Space pauses. R resets."
+        });
+        ui.add_space(14.);
+        ui.label("Gravity");
+        if ui
+            .add(egui::Slider::new(&mut self.scene.gravity, 1.0..=36.))
+            .changed()
+        {
+            self.sim.gravity = self.scene.gravity;
+        }
+        ui.label("Bounce • resets round");
+        if ui
+            .add(egui::Slider::new(&mut self.scene.bounce, 0.0..=1.))
+            .changed()
+        {
+            self.reset();
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.edit,
+                    egui::Button::new(if self.paused { "Resume" } else { "Pause" }),
+                )
+                .clicked()
+            {
+                self.paused = !self.paused;
+            }
+            if ui.button("Reset").clicked() {
+                self.reset();
+            }
+        });
+        ui.add_space(8.);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Save scene").clicked() {
+                self.status =
+                    match std::fs::write(LOCAL, serde_json::to_string_pretty(&self.scene).unwrap())
+                    {
+                        Ok(_) => "Saved scene.local.json".into(),
+                        Err(e) => e.to_string(),
+                    };
+            }
+            if ui.button("Load").clicked() {
+                self.load();
+            }
+        });
+        if ui.button("Restore factory board").clicked() {
+            self.scene = Scene::parse(BOARD).unwrap();
+            self.reset();
+            self.status.clear();
+        }
+        if self.audio.is_some() {
+            ui.checkbox(&mut self.sound, "Sound");
+        } else {
+            ui.label("Audio unavailable");
+        }
+        ui.label(&self.status);
+    }
+    fn board(&mut self, ui: &mut egui::Ui) {
+        let avail = ui.available_size();
+        let k = (avail.x / WIDTH).min(avail.y / HEIGHT);
+        if k < 1. {
+            return;
+        }
+        let rect =
+            egui::Rect::from_center_size(ui.max_rect().center(), Size::new(WIDTH, HEIGHT) * k);
+        let response = ui.allocate_rect(rect, egui::Sense::click());
+        let paint = ui.painter_at(rect);
+        let pos = |x: f32, y: f32| rect.min + Size::new(x, y) * k;
+        paint.rect_filled(rect, 8., INK);
+        for i in 1..32 {
+            for j in 1..18 {
+                paint.circle_filled(
+                    pos(i as f32 / 2., j as f32 / 2.),
+                    1.,
+                    C::from_rgb(38, 50, 70),
+                );
+            }
+        }
+        for i in 0..5 {
+            let x = (i as f32 + 0.5) * WIDTH / 5.;
+            let color = if i == 2 { GOLD } else { MINT };
+            paint.rect_filled(
+                egui::Rect::from_center_size(pos(x, 8.65), Size::new(3.09, 0.63) * k),
+                4.,
+                color.gamma_multiply(0.16),
+            );
+            paint.text(
+                pos(x, 8.65),
+                egui::Align2::CENTER_CENTER,
+                points(x).to_string(),
+                egui::FontId::monospace(0.32 * k),
+                color,
+            );
+        }
+        if let Some(mouse) = response
+            .interact_pointer_pos()
+            .or_else(|| response.hover_pos())
+        {
+            let p = (mouse - rect.min) / k;
+            if self.edit {
+                paint.circle_stroke(mouse, k * PEG, (1.5, GOLD));
+                if response.clicked() && self.scene.edit(Vec2::new(p.x, p.y)) {
+                    self.reset();
+                }
+            } else {
+                let x = p.x.clamp(BALL, WIDTH - BALL);
+                paint.line_segment([pos(x, 0.), pos(x, 1.15)], (1., GOLD));
+                paint.circle_filled(pos(x, 0.35), BALL * k, GOLD);
+                if response.clicked() && !self.paused {
+                    self.fire(x);
+                }
+            }
+        }
+        self.sim.draw(|d, mobile| {
+            let c = pos(d.center.x, d.center.y);
+            let r = k * d.radius;
+            let color = if mobile { GOLD } else { MINT };
+            paint.circle_filled(c + Size::new(0., r * 0.32), r, C::BLACK);
+            paint.circle_filled(c, r * 1.55, color.gamma_multiply(0.09));
+            paint.circle_filled(c, r, color);
+            if !mobile {
+                paint.circle_filled(c, r * 0.66, C::from_rgb(17, 86, 90));
+            }
+            paint.circle_filled(c - Size::splat(r * 0.27), r * 0.2, C::WHITE);
+        });
+        for s in &self.sim.sparks {
+            paint.circle_filled(
+                pos(s.position.x, s.position.y),
+                k * s.remaining * 0.17,
+                GOLD,
+            );
+        }
+        if self.paused && !self.edit {
+            paint.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "PAUSED",
+                egui::FontId::monospace(28.),
+                C::WHITE,
+            );
+        }
+    }
+}
+impl eframe::App for DropLab {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+            self.reset();
+        }
+        if !self.edit && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+            self.paused = !self.paused;
+        }
+        if !self.paused && !self.edit {
+            for x in self.sim.advance(ctx.input(|i| i.unstable_dt)) {
+                let n = points(x);
+                self.score += n;
+                self.tone(490. + n as f32 * 4.);
+            }
+            if self.sim.active() > 0 || !self.sim.sparks.is_empty() {
+                ctx.request_repaint();
+            }
+        }
+        egui::SidePanel::left("tools")
+            .exact_width(212.)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
+            });
+        egui::CentralPanel::default().show(ctx, |ui| self.board(ui));
+        // A click may spawn the first body after the update phase.
+        if !self.paused && !self.edit && self.sim.active() > 0 {
+            ctx.request_repaint();
+        }
+    }
+}
+fn main() -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1160., 620.])
+            .with_min_inner_size([700., 420.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "VAY Engine / Drop Lab",
+        opts,
+        Box::new(|cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            Ok(Box::new(DropLab::new()))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn headless_editor_draws_meshes() {
+        let ctx = egui::Context::default();
+        let mut app = DropLab::with_audio(None);
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Size::new(1160., 620.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::SidePanel::left("tools").show(ctx, |ui| app.sidebar(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.board(ui));
+            },
+        );
+        assert!(!ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
+    }
+    #[test]
+    fn scripted_drop_and_reset() {
+        let mut app = DropLab::with_audio(None);
+        app.fire(8.);
+        assert_eq!(app.shots, 1);
+        let mut exits = vec![];
+        for _ in 0..1200 {
+            exits.extend(app.sim.advance(DT));
+        }
+        assert_eq!(exits.len(), 1);
+        app.reset();
+        assert_eq!(app.shots, 0);
+        assert_eq!(app.sim.active(), 0);
+    }
+    #[test]
+    fn symmetric_scoring() {
+        assert_eq!([1., 4., 8., 12., 15.].map(points), [10, 25, 100, 25, 10]);
+    }
+}
