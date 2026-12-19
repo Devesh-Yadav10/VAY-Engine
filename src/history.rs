@@ -1,6 +1,7 @@
 //! Peg snapshots preserve independent changes to gravity and restitution.
 use std::collections::VecDeque;
-type Layout = Vec<[f32; 2]>;
+use vay_engine::Peg;
+type Layout = Vec<Peg>;
 #[derive(Default)]
 pub struct History {
     undo: VecDeque<Layout>,
@@ -34,12 +35,12 @@ impl History {
 #[test]
 fn undo_and_branch() {
     let mut h = History::default();
-    let mut pegs = vec![[4., 2.]];
+    let mut pegs = vec![Peg::new(glam::vec2(4., 2.))];
     h.record(vec![]);
     h.undo(&mut pegs);
     assert!(pegs.is_empty());
     h.redo(&mut pegs);
-    assert_eq!(pegs, vec![[4., 2.]]);
+    assert_eq!(pegs, vec![Peg::new(glam::vec2(4., 2.))]);
     h.undo(&mut pegs);
     h.record(pegs);
     assert!(!h.can_redo());

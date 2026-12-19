@@ -1,6 +1,6 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.3
+# VAY Engine 0.4
 
 A small Rust engine for 2D experiments at VAY Studios. The first example, **Drop Lab**, is a playable pegboard and a live scene editor. Try to land a ball in the 100-point lane, remove the middle peg, then repeat the same drop.
 
@@ -20,12 +20,23 @@ On Debian or Ubuntu install build-essential, pkg-config and libasound2-dev along
 | --- | --- |
 | Click in Play | Drop at the pointer's horizontal position |
 | Space / R | Pause or resume / clear the round |
-| Edit pegs | Freeze play. Click a peg to remove it or a free spot to add one. Each edit clears the round. |
+| Edit pegs | Freeze play. Select or drag a peg, click free space to add one, or use Delete in the inspector. Each committed change clears the round. |
 | Undo / Redo | In edit mode, step through 64 peg edits. Loading or restoring a board clears history. |
 | Camera / Fit | Zoom up to 4×, right-drag to pan, or fit the full board. Zoom affects the view only. |
 | Gravity / Bounce | Change acceleration live or restart with new restitution |
 | Save scene / Load | Overwrite or read scene.local.json in the working directory |
 | Restore factory board | Restore embedded settings and geometry in memory |
+
+## Scene editor
+
+Choose **Edit pegs** to open the scene panel on the right. Expand **Pegs** to select an object by name. **Focus** centers the camera as far as the board edges allow. The hierarchy currently lists the board’s static pegs and shows a read-only count of runtime balls.
+
+1. Choose a peg in the list or on the board. Rename it, adjust X and Y, set the clockwise angle or scale from 0.5× to 2×. The outline previews the transform. Red marks an invalid placement.
+2. Choose **Apply** to commit or **Revert** to discard. Apply before changing selection, dragging, leaving edit mode or saving. **Snap** rounds coordinates to quarter units. A completed drag counts as one undo step.
+3. **Duplicate** places a copy on a nearby free spot along the same row or column. **Delete** removes the selection. Both operations support undo and redo.
+4. Choose **Play** and drop a ball. Scale changes both the sprite and its circular physics collider. Rotation changes the sprite only. Use an asymmetric sprite to see the angle clearly.
+
+Old coordinate pairs still load. New saves use objects with position, degrees, scale and name. The Rust field `Scene.pegs` now holds `Vec<Peg>`. Construct a default peg with `Peg::new(position)`. Keep a copy of older saves if you plan to use an older editor.
 
 ## Sprite browser
 
@@ -49,13 +60,13 @@ Run `./scripts/export.ps1` on Windows to build and package the executable in `di
 - [Simulation](src/lib.rs) owns a hecs world. Static discs have geometry. Moving discs also have a Rapier body handle and lifetime. The fixed 120 Hz loop caps elapsed time at 100 ms, limits active balls to 32 and removes stalled balls after 12 seconds.
 - [Desktop application](src/main.rs) uses egui through eframe's wgpu backend. The [graphics module](src/graphics.rs) maps clicks through the camera and draws cached textures. The example draws shaded sprites, contact-style shadows and finish particles, scores exits and synthesizes tones with rodio. World coordinates span 16 by 9 units with Y increasing downwards.
 - [Launch script](assets/launch.lua) returns a function from drop position to horizontal speed. Only embed trusted project scripts. The host clamps speed to 12 units per second in either direction.
-- [Board](assets/board.json) stores gravity, bounce and up to 256 peg centers. The loader rejects malformed settings and overlapping placements before replacing the running scene.
+- [Board](assets/board.json) stores gravity, bounce and up to 256 pegs. The loader rejects malformed settings and overlapping placements before replacing the running scene.
 
 Run `cargo fmt --check`, `cargo test --locked` and `cargo build --locked` before merging. Tests exercise the simulation, scripting, scoring and headless editor geometry. Windows CI smoke-tests packaging with a debug build. Check GPU presentation, audio and the release build on a desktop.
 
 ## Roadmap
 
-1. Add a scene hierarchy, object inspector and undo support for physics settings.
+1. Extend scene editing to runtime objects and add undo for physics settings.
 2. Add 2D light maps, shadow occlusion, script reload and reusable project export.
 3. Prototype a separate 3D viewport with depth testing, glTF meshes, lighting and Rapier 3D. Keep the 2D example working throughout.
 

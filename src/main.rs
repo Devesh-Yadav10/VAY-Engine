@@ -1,5 +1,6 @@
 mod art;
 mod browser;
+mod editor;
 mod history;
 use graphics::Camera;
 const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
@@ -17,6 +18,7 @@ const GOLD: C = C::from_rgb(255, 188, 83);
 const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
+    editor: editor::Editor,
     browser: browser::Browser,
     art: Option<art::Art>,
     history: history::History,
@@ -45,6 +47,7 @@ impl DropLab {
         let lua = mlua::Lua::new();
         let launch = lua.load(SCRIPT).eval().unwrap();
         Self {
+            editor: Default::default(),
             browser: browser::Browser::from_board(BOARD),
             art: None,
             history: Default::default(),
@@ -103,6 +106,7 @@ impl DropLab {
                 self.browser.style = style;
                 self.scene = s;
                 self.history = Default::default();
+                self.editor.clear();
                 self.reset();
                 self.status = "Loaded local scene".into()
             }
@@ -141,13 +145,14 @@ impl DropLab {
         ui.horizontal(|ui| {
             if ui.selectable_label(!self.edit, "Play").clicked() {
                 self.edit = false;
+                self.editor.clear();
             }
             if ui.selectable_label(self.edit, "Edit pegs").clicked() {
                 self.edit = true;
             }
         });
         ui.label(if self.edit {
-            "Click empty space to add a peg. Click a peg to remove it. Changes reset the round."
+            "Click to select or add. Drag to move. Apply inspector edits before saving. Changes reset the round."
         } else {
             "Click to drop a ball. Aim for the gold lane. Space pauses. R resets."
         });
@@ -158,6 +163,7 @@ impl DropLab {
                     .clicked()
                 {
                     self.history.undo(&mut self.scene.pegs);
+                    self.editor.clear();
                     self.reset();
                 }
                 if ui
@@ -165,6 +171,7 @@ impl DropLab {
                     .clicked()
                 {
                     self.history.redo(&mut self.scene.pegs);
+                    self.editor.clear();
                     self.reset();
                 }
             });
@@ -212,7 +219,14 @@ impl DropLab {
         ui.add_space(8.);
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Save scene").clicked() {
+            if ui
+                .add_enabled(
+                    !self.editor.pending(&self.scene),
+                    egui::Button::new("Save scene"),
+                )
+                .on_disabled_hover_text("Apply or revert the inspector changes first")
+                .clicked()
+            {
                 self.status = match std::fs::write(LOCAL, self.json()) {
                     Ok(_) => "Saved scene.local.json".into(),
                     Err(e) => e.to_string(),
@@ -226,6 +240,7 @@ impl DropLab {
             self.scene = Scene::parse(BOARD).unwrap();
             self.browser.style = browser::Style::load(BOARD).unwrap();
             self.history = Default::default();
+            self.editor.clear();
             self.reset();
             self.status.clear();
         }
@@ -257,10 +272,11 @@ impl DropLab {
         let paint = ui.painter_at(rect);
 
         paint.rect_filled(rect, 8., INK);
-        for i in 1..32 {
-            for j in 1..18 {
+        let grid = if self.edit { self.editor.grid() } else { 2 };
+        for i in 1..16 * grid {
+            for j in 1..9 * grid {
                 paint.circle_filled(
-                    pos(i as f32 / 2., j as f32 / 2.),
+                    pos(i as f32 / grid as f32, j as f32 / grid as f32),
                     1.,
                     C::from_rgb(38, 50, 70),
                 );
@@ -282,27 +298,17 @@ impl DropLab {
                 color,
             );
         }
-        if let Some(mouse) = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos())
-        {
-            let p = self.camera.world(mouse, rect.center(), scale);
-            if self.edit {
-                paint.circle_stroke(mouse, k * PEG, (1.5, GOLD));
-                if response.clicked() {
-                    let old = self.scene.pegs.clone();
-                    if self.scene.edit(p) {
-                        self.history.record(old);
-                        self.reset();
-                    }
-                }
-            } else {
-                let x = p.x.clamp(BALL, WIDTH - BALL);
-                paint.line_segment([pos(x, 0.), pos(x, HEIGHT)], (1., GOLD));
-                paint.circle_filled(pos(x, 0.35), BALL * k, GOLD);
-                if response.clicked() && !self.paused {
-                    self.fire(x);
-                }
+        if self.edit {
+            self.handle_board(&response, rect, scale);
+        } else if let Some(mouse) = response.hover_pos() {
+            let x = camera
+                .world(mouse, rect.center(), scale)
+                .x
+                .clamp(BALL, WIDTH - BALL);
+            paint.line_segment([pos(x, 0.), pos(x, HEIGHT)], (1., GOLD));
+            paint.circle_filled(pos(x, 0.35), BALL * k, GOLD);
+            if response.clicked() && !self.paused {
+                self.fire(x);
             }
         }
         self.browser.ensure(ui.ctx());
@@ -313,12 +319,16 @@ impl DropLab {
             paint.circle_filled(c + Size::new(0., r * 0.32), r, C::BLACK);
             paint.circle_filled(c, r * 1.55, color.gamma_multiply(0.09));
             let sprite = self.browser.strip(mobile);
-            sprite.draw(
+            sprite.draw_rotated(
                 &paint,
                 egui::Rect::from_center_size(c, Size::splat(2. * r)),
                 self.browser.clock.frame(),
+                d.radians,
             );
         });
+        if self.edit {
+            self.overlay(&paint, rect, scale);
+        }
         for s in &self.sim.sparks {
             paint.circle_filled(
                 pos(s.position.x, s.position.y),
@@ -339,7 +349,7 @@ impl DropLab {
 }
 impl eframe::App for DropLab {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+        if !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::R)) {
             self.reset();
         }
         if !self.edit && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
@@ -364,6 +374,16 @@ impl eframe::App for DropLab {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
             });
+        if self.edit {
+            egui::SidePanel::right("scene")
+                .exact_width(222.)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("inspector")
+                        .show(ui, |ui| self.inspector(ui));
+                });
+        }
         egui::CentralPanel::default().show(ctx, |ui| self.board(ui));
         // A click may spawn the first body after the update phase.
         if !self.paused && !self.edit && self.sim.active() > 0 {

@@ -104,13 +104,19 @@ impl Strip {
         self.frames
     }
     pub fn draw(&self, paint: &egui::Painter, rect: Rect, frame: usize) {
+        self.draw_rotated(paint, rect, frame, 0.);
+    }
+    pub fn draw_rotated(&self, paint: &egui::Painter, rect: Rect, frame: usize, radians: f32) {
         let [w, h] = self.sprite.0.size();
         let x = (frame % self.frames) * h;
         let uv = Rect::from_min_max(
             egui::pos2((x as f32 + 0.5) / w as f32, 0.5 / h as f32),
             egui::pos2(((x + h) as f32 - 0.5) / w as f32, 1. - 0.5 / h as f32),
         );
-        paint.image(self.sprite.0.id(), rect, uv, Color32::WHITE);
+        let mut mesh = egui::Mesh::with_texture(self.sprite.0.id());
+        mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+        mesh.rotate(egui::emath::Rot2::from_angle(radians), rect.center());
+        paint.add(mesh);
     }
 }
 pub fn frame_count(width: usize, height: usize) -> Result<usize, String> {

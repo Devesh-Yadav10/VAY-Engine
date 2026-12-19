@@ -11,11 +11,73 @@ pub const HEIGHT: f32 = 9.;
 pub const PEG: f32 = 0.23;
 pub const BALL: f32 = 0.18;
 
+/// Position in board units, clockwise rotation in degrees and uniform scale.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(from = "SavedPeg")]
+pub struct Peg {
+    pub position: [f32; 2],
+    pub degrees: f32,
+    pub scale: f32,
+    pub name: String,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedPeg {
+    Legacy([f32; 2]),
+    Current {
+        position: [f32; 2],
+        degrees: f32,
+        scale: f32,
+        name: String,
+    },
+}
+impl From<SavedPeg> for Peg {
+    fn from(saved: SavedPeg) -> Self {
+        match saved {
+            SavedPeg::Legacy(p) => Self::new(p.into()),
+            SavedPeg::Current {
+                position,
+                degrees,
+                scale,
+                name,
+            } => Self {
+                position,
+                degrees,
+                scale,
+                name,
+            },
+        }
+    }
+}
+impl Peg {
+    pub fn new(p: Vec2) -> Self {
+        Self {
+            position: p.to_array(),
+            degrees: 0.,
+            scale: 1.,
+            name: String::new(),
+        }
+    }
+    pub fn center(&self) -> Vec2 {
+        self.position.into()
+    }
+    pub fn radius(&self) -> f32 {
+        self.scale * PEG
+    }
+    pub fn label(&self, i: usize) -> String {
+        if self.name.trim().is_empty() {
+            format!("Peg {:03}", i + 1)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Scene {
     pub gravity: f32,
     pub bounce: f32,
-    pub pegs: Vec<[f32; 2]>,
+    pub pegs: Vec<Peg>,
 }
 impl Scene {
     pub fn parse(data: &str) -> Result<Self, String> {
@@ -26,31 +88,57 @@ impl Scene {
         {
             return Err("Invalid physics settings or too many pegs".into());
         }
-        for (i, &p) in scene.pegs.iter().enumerate() {
-            if !scene.pegs[..i]
-                .iter()
-                .all(|&q| Vec2::from(q).distance(p.into()) >= 0.55)
-                || !(0.5..=15.5).contains(&p[0])
-                || !(1.25..=7.8).contains(&p[1])
-            {
-                return Err(format!("Invalid peg {}", i + 1));
-            }
+        for (i, p) in scene.pegs.iter().enumerate() {
+            scene
+                .validate_peg(Some(i), p)
+                .map_err(|e| format!("Peg {}: {e}", i + 1))?;
         }
         Ok(scene)
     }
+    pub fn validate_peg(&self, replacing: Option<usize>, p: &Peg) -> Result<(), &'static str> {
+        if replacing.is_some_and(|i| i >= self.pegs.len()) {
+            return Err("Select an existing peg");
+        }
+        if replacing.is_none() && self.pegs.len() >= 256 {
+            return Err("Maximum 256 pegs");
+        }
+        if p.name.chars().count() > 40 || p.name.chars().any(char::is_control) {
+            return Err("Use a single line up to 40 characters");
+        }
+        if !(0.5..=2.).contains(&p.scale) || !(-360.0..=360.).contains(&p.degrees) {
+            return Err("Invalid scale or angle");
+        }
+        if !(0.5..=15.5).contains(&p.position[0]) || !(1.25..=7.8).contains(&p.position[1]) {
+            return Err("Outside the editable area");
+        }
+        if self.pegs.iter().enumerate().any(|(i, q)| {
+            Some(i) != replacing && p.center().distance(q.center()) < p.radius() + q.radius() + 0.09
+        }) {
+            return Err("Too close to another peg");
+        }
+        Ok(())
+    }
+    pub fn pick(&self, at: Vec2) -> Option<usize> {
+        self.pegs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let d = at.distance(p.center());
+                (d <= p.radius() + 0.12).then_some((i, d))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|v| v.0)
+    }
     pub fn edit(&mut self, at: Vec2) -> bool {
-        if let Some(i) = self.pegs.iter().position(|&p| at.distance(p.into()) < 0.45) {
+        if let Some(i) = self.pick(at) {
             self.pegs.remove(i);
             return true;
         }
-        if self.pegs.len() == 256
-            || !(0.5..=15.5).contains(&at.x)
-            || !(1.25..=7.8).contains(&at.y)
-            || self.pegs.iter().any(|&p| at.distance(p.into()) < 0.55)
-        {
+        let peg = Peg::new(at);
+        if self.validate_peg(None, &peg).is_err() {
             return false;
         }
-        self.pegs.push(at.into());
+        self.pegs.push(peg);
         true
     }
 }
@@ -59,6 +147,7 @@ impl Scene {
 pub struct Disc {
     pub center: Vec2,
     pub radius: f32,
+    pub radians: f32,
 }
 struct Body(RigidBodyHandle);
 struct Lifetime(f32);
@@ -90,14 +179,15 @@ impl Simulation {
             gravity: scene.gravity,
             ..Default::default()
         };
-        for &p in &scene.pegs {
+        for p in &scene.pegs {
             sim.entities.spawn((Disc {
-                center: p.into(),
-                radius: PEG,
+                center: p.center(),
+                radians: p.degrees.to_radians(),
+                radius: p.radius(),
             },));
             sim.colliders.insert(
-                ColliderBuilder::ball(PEG)
-                    .translation(vector![p[0], p[1]])
+                ColliderBuilder::ball(p.radius())
+                    .translation(vector![p.position[0], p.position[1]])
                     .restitution(scene.bounce)
                     .restitution_combine_rule(CoefficientCombineRule::Max),
             );
@@ -128,6 +218,7 @@ impl Simulation {
             Disc {
                 center,
                 radius: BALL,
+                radians: 0.,
             },
             Body(h),
             Lifetime(12.),
@@ -214,4 +305,19 @@ impl Simulation {
             );
         }
     }
+}
+
+#[test]
+fn scaled_peg_uses_matching_physics_radius() {
+    let mut scene = Scene::parse(include_str!("../assets/board.json")).unwrap();
+    scene.pegs[0].scale = 1.8;
+    let sim = Simulation::new(&scene);
+    let peg = &scene.pegs[0];
+    let collider = sim
+        .colliders
+        .iter()
+        .map(|(_, c)| c)
+        .find(|c| c.translation().x == peg.position[0] && c.translation().y == peg.position[1])
+        .unwrap();
+    assert_eq!(collider.shape().as_ball().unwrap().radius, peg.radius());
 }
