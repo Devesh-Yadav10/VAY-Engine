@@ -1,0 +1,4 @@
+/target/
+/dist/
+/scene.local.json
+*.pdb
