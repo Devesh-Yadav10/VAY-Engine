@@ -17,3 +17,7 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable test --locked
       - run: cargo +stable build --locked
+      - name: Verify Windows demo archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/export.ps1 -DebugBuild

@@ -1,3 +1,7 @@
+mod art;
+mod history;
+use graphics::Camera;
+const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
 use eframe::egui::{self, Color32 as C, Vec2 as Size};
 use glam::Vec2;
 use rodio::{OutputStream, OutputStreamHandle, Source};
@@ -12,6 +16,9 @@ const GOLD: C = C::from_rgb(255, 188, 83);
 const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
+    art: Option<art::Art>,
+    history: history::History,
+    camera: Camera,
     scene: Scene,
     sim: Simulation,
     launch: mlua::Function,
@@ -36,6 +43,9 @@ impl DropLab {
         let lua = mlua::Lua::new();
         let launch = lua.load(SCRIPT).eval().unwrap();
         Self {
+            art: None,
+            history: Default::default(),
+            camera: Camera::fit(SIZE),
             sim: Simulation::new(&scene),
             scene,
             launch,
@@ -83,6 +93,7 @@ impl DropLab {
         {
             Ok(s) => {
                 self.scene = s;
+                self.history = Default::default();
                 self.reset();
                 self.status = "Loaded local scene".into()
             }
@@ -91,8 +102,15 @@ impl DropLab {
     }
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(16.);
-        ui.colored_label(MINT, "V A Y    /    0.1");
-        ui.heading("Drop Lab");
+        let art = self.art.get_or_insert_with(|| art::Art::new(ui.ctx()));
+        ui.horizontal(|ui| {
+            ui.image((art.logo.0.id(), Size::splat(64.)));
+            ui.vertical(|ui| {
+                ui.add_space(9.);
+                ui.colored_label(MINT, concat!("ENGINE  /  ", env!("CARGO_PKG_VERSION")));
+                ui.heading("Drop Lab");
+            });
+        });
         ui.add_space(12.);
         ui.label("SCORE");
         ui.label(
@@ -121,7 +139,36 @@ impl DropLab {
         } else {
             "Click to drop a ball. Aim for the gold lane. Space pauses. R resets."
         });
-        ui.add_space(14.);
+        if self.edit {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    self.history.undo(&mut self.scene.pegs);
+                    self.reset();
+                }
+                if ui
+                    .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
+                    .clicked()
+                {
+                    self.history.redo(&mut self.scene.pegs);
+                    self.reset();
+                }
+            });
+        }
+        ui.add_space(10.);
+        ui.horizontal(|ui| {
+            ui.label("Camera");
+            if ui.button("Fit").clicked() {
+                self.camera = Camera::fit(SIZE);
+            }
+        });
+        ui.add(egui::Slider::new(&mut self.camera.zoom, 1.0..=4.).suffix("×"));
+        if self.camera.zoom > 1. {
+            ui.small("Right-drag to pan");
+        }
+        ui.add_space(10.);
         ui.label("Gravity");
         if ui
             .add(egui::Slider::new(&mut self.scene.gravity, 1.0..=36.))
@@ -167,6 +214,7 @@ impl DropLab {
         });
         if ui.button("Restore factory board").clicked() {
             self.scene = Scene::parse(BOARD).unwrap();
+            self.history = Default::default();
             self.reset();
             self.status.clear();
         }
@@ -185,9 +233,18 @@ impl DropLab {
         }
         let rect =
             egui::Rect::from_center_size(ui.max_rect().center(), Size::new(WIDTH, HEIGHT) * k);
-        let response = ui.allocate_rect(rect, egui::Sense::click());
+        let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        let scale = k;
+        let k = scale * self.camera.zoom;
+        if response.dragged_by(egui::PointerButton::Secondary) {
+            let delta = response.drag_delta();
+            self.camera.center -= Vec2::new(delta.x, delta.y) / k;
+        }
+        self.camera.constrain(SIZE);
+        let camera = self.camera;
+        let pos = |x: f32, y: f32| camera.screen(Vec2::new(x, y), rect.center(), scale);
         let paint = ui.painter_at(rect);
-        let pos = |x: f32, y: f32| rect.min + Size::new(x, y) * k;
+
         paint.rect_filled(rect, 8., INK);
         for i in 1..32 {
             for j in 1..18 {
@@ -218,32 +275,38 @@ impl DropLab {
             .interact_pointer_pos()
             .or_else(|| response.hover_pos())
         {
-            let p = (mouse - rect.min) / k;
+            let p = self.camera.world(mouse, rect.center(), scale);
             if self.edit {
                 paint.circle_stroke(mouse, k * PEG, (1.5, GOLD));
-                if response.clicked() && self.scene.edit(Vec2::new(p.x, p.y)) {
-                    self.reset();
+                if response.clicked() {
+                    let old = self.scene.pegs.clone();
+                    if self.scene.edit(p) {
+                        self.history.record(old);
+                        self.reset();
+                    }
                 }
             } else {
                 let x = p.x.clamp(BALL, WIDTH - BALL);
-                paint.line_segment([pos(x, 0.), pos(x, 1.15)], (1., GOLD));
+                paint.line_segment([pos(x, 0.), pos(x, HEIGHT)], (1., GOLD));
                 paint.circle_filled(pos(x, 0.35), BALL * k, GOLD);
                 if response.clicked() && !self.paused {
                     self.fire(x);
                 }
             }
         }
+        let art = self.art.get_or_insert_with(|| art::Art::new(ui.ctx()));
         self.sim.draw(|d, mobile| {
             let c = pos(d.center.x, d.center.y);
             let r = k * d.radius;
             let color = if mobile { GOLD } else { MINT };
             paint.circle_filled(c + Size::new(0., r * 0.32), r, C::BLACK);
             paint.circle_filled(c, r * 1.55, color.gamma_multiply(0.09));
-            paint.circle_filled(c, r, color);
-            if !mobile {
-                paint.circle_filled(c, r * 0.66, C::from_rgb(17, 86, 90));
-            }
-            paint.circle_filled(c - Size::splat(r * 0.27), r * 0.2, C::WHITE);
+            let sprite = if mobile { &art.ball } else { &art.peg };
+            sprite.draw(
+                &paint,
+                egui::Rect::from_center_size(c, Size::splat(2. * r)),
+                C::WHITE,
+            );
         });
         for s in &self.sim.sparks {
             paint.circle_filled(
@@ -298,6 +361,7 @@ fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
+            .with_icon(eframe::icon_data::from_png_bytes(art::LOGO).expect("embedded logo"))
             .with_inner_size([1160., 620.])
             .with_min_inner_size([700., 420.]),
         ..Default::default()
@@ -319,6 +383,7 @@ mod tests {
     fn headless_editor_draws_meshes() {
         let ctx = egui::Context::default();
         let mut app = DropLab::with_audio(None);
+        app.fire(8.);
         let out = ctx.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -332,7 +397,11 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| app.board(ui));
             },
         );
-        assert!(!ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
+        let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let art = app.art.as_ref().unwrap();
+        for texture in [&art.logo, &art.ball, &art.peg] {
+            assert!(primitives.iter().any(|item|matches!(&item.primitive,egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id==texture.0.id() && !mesh.indices.is_empty())));
+        }
     }
     #[test]
     fn scripted_drop_and_reset() {

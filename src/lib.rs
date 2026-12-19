@@ -1,4 +1,5 @@
 //! Fixed-step 2D world. Positions are measured from the top left, with +Y down.
+pub mod graphics;
 use glam::Vec2;
 use hecs::World;
 use rapier2d::prelude::*;

@@ -1,0 +1,47 @@
+use eframe::egui::{self, Color32 as C};
+use vay_engine::graphics::Sprite;
+pub const LOGO: &[u8] = include_bytes!("../assets/vay.png");
+
+pub struct Art {
+    pub logo: Sprite,
+    pub peg: Sprite,
+    pub ball: Sprite,
+}
+impl Art {
+    pub fn new(ctx: &egui::Context) -> Self {
+        Self {
+            logo: Sprite::png(ctx, "VAY", LOGO).expect("embedded logo"),
+            peg: disc(ctx, "peg", super::MINT, true),
+            ball: disc(ctx, "ball", super::GOLD, false),
+        }
+    }
+}
+
+// Bake lighting and a soft edge once, independent of the number of bodies.
+fn disc(ctx: &egui::Context, name: &str, base: C, ring: bool) -> Sprite {
+    let mut pixels = Vec::with_capacity(128 * 128);
+    for y in 0..128 {
+        for x in 0..128 {
+            let p = (glam::Vec2::new(x as f32, y as f32) - 63.5) / 63.;
+            let r = p.length();
+            let light = (1. - 0.35 * p.y - 0.18 * p.x - 0.2 * r * r).clamp(0., 1.25);
+            let shine = 130. * (-24. * (p + 0.32).length_squared()).exp();
+            let shade = if ring && r < 0.69 { 0.34 } else { 1. };
+            let channel = |v: u8| (v as f32 * light * shade + shine) as u8;
+            pixels.push(C::from_rgba_unmultiplied(
+                channel(base.r()),
+                channel(base.g()),
+                channel(base.b()),
+                ((1. - r) * 63. * 255.) as u8,
+            ));
+        }
+    }
+    Sprite(ctx.load_texture(
+        name,
+        egui::ColorImage {
+            size: [128, 128],
+            pixels,
+        },
+        egui::TextureOptions::LINEAR,
+    ))
+}
