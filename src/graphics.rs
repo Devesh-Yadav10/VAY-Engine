@@ -87,3 +87,77 @@ mod tests {
         assert!(Sprite::png(&egui::Context::default(), "bad", b"invalid").is_err());
     }
 }
+
+/// Horizontal strip of square frames. Half-texel insets keep neighboring
+/// frames out of the linear sampler at high zoom.
+pub struct Strip {
+    pub sprite: Sprite,
+    frames: usize,
+}
+impl Strip {
+    pub fn new(sprite: Sprite) -> Result<Self, String> {
+        let [w, h] = sprite.0.size();
+        let frames = frame_count(w, h)?;
+        Ok(Self { sprite, frames })
+    }
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+    pub fn draw(&self, paint: &egui::Painter, rect: Rect, frame: usize) {
+        let [w, h] = self.sprite.0.size();
+        let x = (frame % self.frames) * h;
+        let uv = Rect::from_min_max(
+            egui::pos2((x as f32 + 0.5) / w as f32, 0.5 / h as f32),
+            egui::pos2(((x + h) as f32 - 0.5) / w as f32, 1. - 0.5 / h as f32),
+        );
+        paint.image(self.sprite.0.id(), rect, uv, Color32::WHITE);
+    }
+}
+pub fn frame_count(width: usize, height: usize) -> Result<usize, String> {
+    if height == 0 || width == 0 || width % height != 0 || width / height > 64 {
+        return Err("Expected 1–64 square frames in a horizontal row".into());
+    }
+    Ok(width / height)
+}
+
+#[derive(Default)]
+pub struct AnimationClock {
+    frame: usize,
+    fraction: f64,
+}
+impl AnimationClock {
+    pub fn advance(&mut self, seconds: f64, fps: u8) {
+        if seconds.is_finite() && seconds > 0. && fps > 0 {
+            self.fraction += seconds.min(1.) * f64::from(fps);
+            self.frame = self.frame.wrapping_add(self.fraction.floor() as usize);
+            self.fraction = self.fraction.fract();
+        }
+    }
+    pub fn frame(&self) -> usize {
+        self.frame
+    }
+    pub fn seek(&mut self, frame: usize) {
+        self.frame = frame;
+        self.fraction = 0.;
+    }
+}
+#[test]
+fn fractional_time_and_pause() {
+    let mut c = AnimationClock::default();
+    c.advance(0.125, 12);
+    assert_eq!(c.frame(), 1);
+    c.advance(0.125, 12);
+    assert_eq!(c.frame(), 3);
+    c.advance(1., 0);
+    c.advance(f64::NAN, 12);
+    assert_eq!(c.frame(), 3);
+    c.seek(6);
+    assert_eq!(c.frame(), 6);
+}
+#[test]
+fn validates_strip_geometry() {
+    assert_eq!(frame_count(512, 64), Ok(8));
+    for (w, h) in [(0, 1), (1, 0), (65, 1), (33, 16)] {
+        assert!(frame_count(w, h).is_err());
+    }
+}

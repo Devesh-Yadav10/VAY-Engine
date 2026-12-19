@@ -1,6 +1,6 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.2
+# VAY Engine 0.3
 
 A small Rust engine for 2D experiments at VAY Studios. The first example, **Drop Lab**, is a playable pegboard and a live scene editor. Try to land a ball in the 100-point lane, remove the middle peg, then repeat the same drop.
 
@@ -27,7 +27,20 @@ On Debian or Ubuntu install build-essential, pkg-config and libasound2-dev along
 | Save scene / Load | Overwrite or read scene.local.json in the working directory |
 | Restore factory board | Restore embedded settings and geometry in memory |
 
+## Sprite browser
+
+Open **Browse sprites** to preview the 12-frame Orbit animation. Assign it to pegs to see the entire board animate, then switch the pegs back to Jade. The shared clock runs at 1–30 FPS. Pause animation and use Step for frame inspection. The preview can advance while physics is paused.
+
+1. Put a PNG in the working directory's `sprites/` folder. Use a square for a still image or a single horizontal row of equal square frames. For example, a 768 × 64 image plays as 12 frames.
+2. Click **Refresh**, select the thumbnail or name from the list, then choose **Use for balls** or **Use for pegs**.
+3. Save the scene to store filenames and playback speed. A missing file falls back to a built-in sprite. Restore the file and refresh to reconnect it.
+
+The browser reads the first 32 PNG files in filename order. Each image can contain up to 64 frames within 2048 × 512 pixels and 4 MiB. Use trusted local artwork. Local sprites are ignored by Git and excluded from the executable. Distribute any custom PNGs separately in a `sprites/` folder alongside the demo and launch from that directory.
+
 ## Build a demo
+
+On main, Windows CI retains a **DropLab-Windows-Debug** artifact for seven days. Extract the archive before running the executable. This is a test build.
+
 
 Run `./scripts/export.ps1` on Windows to build and package the executable in `dist/DropLab-Windows.zip`. The board and script are embedded at compile time. To ship your own layout, copy the saved JSON into `assets/board.json` and rebuild. Local saves, scores and active balls stay out of the archive. This packages Drop Lab only.
 
@@ -42,7 +55,7 @@ Run `cargo fmt --check`, `cargo test --locked` and `cargo build --locked` before
 
 ## Roadmap
 
-1. Add sprite atlases, animation, an audio mixer and broader undo support for physics settings.
+1. Add a scene hierarchy, object inspector and undo support for physics settings.
 2. Add 2D light maps, shadow occlusion, script reload and reusable project export.
 3. Prototype a separate 3D viewport with depth testing, glTF meshes, lighting and Rapier 3D. Keep the 2D example working throughout.
 

@@ -1,4 +1,5 @@
 mod art;
+mod browser;
 mod history;
 use graphics::Camera;
 const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
@@ -16,6 +17,7 @@ const GOLD: C = C::from_rgb(255, 188, 83);
 const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
+    browser: browser::Browser,
     art: Option<art::Art>,
     history: history::History,
     camera: Camera,
@@ -43,6 +45,7 @@ impl DropLab {
         let lua = mlua::Lua::new();
         let launch = lua.load(SCRIPT).eval().unwrap();
         Self {
+            browser: browser::Browser::from_board(BOARD),
             art: None,
             history: Default::default(),
             camera: Camera::fit(SIZE),
@@ -86,12 +89,18 @@ impl DropLab {
             Err(e) => self.status = e.to_string(),
         }
     }
+    fn json(&self) -> String {
+        let mut data = serde_json::to_value(&self.scene).unwrap();
+        data["style"] = serde_json::to_value(&self.browser.style).unwrap();
+        serde_json::to_string_pretty(&data).unwrap()
+    }
     fn load(&mut self) {
         match std::fs::read_to_string(LOCAL)
             .map_err(|e| e.to_string())
-            .and_then(|s| Scene::parse(&s))
+            .and_then(|s| Ok((Scene::parse(&s)?, browser::Style::load(&s)?)))
         {
-            Ok(s) => {
+            Ok((s, style)) => {
+                self.browser.style = style;
                 self.scene = s;
                 self.history = Default::default();
                 self.reset();
@@ -112,6 +121,9 @@ impl DropLab {
             });
         });
         ui.add_space(12.);
+        if ui.button("Browse sprites…").clicked() {
+            self.browser.open = true;
+        }
         ui.label("SCORE");
         ui.label(
             egui::RichText::new(format!("{:06}", self.score))
@@ -201,12 +213,10 @@ impl DropLab {
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Save scene").clicked() {
-                self.status =
-                    match std::fs::write(LOCAL, serde_json::to_string_pretty(&self.scene).unwrap())
-                    {
-                        Ok(_) => "Saved scene.local.json".into(),
-                        Err(e) => e.to_string(),
-                    };
+                self.status = match std::fs::write(LOCAL, self.json()) {
+                    Ok(_) => "Saved scene.local.json".into(),
+                    Err(e) => e.to_string(),
+                };
             }
             if ui.button("Load").clicked() {
                 self.load();
@@ -214,6 +224,7 @@ impl DropLab {
         });
         if ui.button("Restore factory board").clicked() {
             self.scene = Scene::parse(BOARD).unwrap();
+            self.browser.style = browser::Style::load(BOARD).unwrap();
             self.history = Default::default();
             self.reset();
             self.status.clear();
@@ -294,18 +305,18 @@ impl DropLab {
                 }
             }
         }
-        let art = self.art.get_or_insert_with(|| art::Art::new(ui.ctx()));
+        self.browser.ensure(ui.ctx());
         self.sim.draw(|d, mobile| {
             let c = pos(d.center.x, d.center.y);
             let r = k * d.radius;
             let color = if mobile { GOLD } else { MINT };
             paint.circle_filled(c + Size::new(0., r * 0.32), r, C::BLACK);
             paint.circle_filled(c, r * 1.55, color.gamma_multiply(0.09));
-            let sprite = if mobile { &art.ball } else { &art.peg };
+            let sprite = self.browser.strip(mobile);
             sprite.draw(
                 &paint,
                 egui::Rect::from_center_size(c, Size::splat(2. * r)),
-                C::WHITE,
+                self.browser.clock.frame(),
             );
         });
         for s in &self.sim.sparks {
@@ -344,6 +355,9 @@ impl eframe::App for DropLab {
                 ctx.request_repaint();
             }
         }
+        self.browser
+            .tick(ctx, !self.paused && !self.edit, self.sim.active() > 0);
+        self.browser.window(ctx);
         egui::SidePanel::left("tools")
             .exact_width(212.)
             .resizable(false)
@@ -399,7 +413,11 @@ mod tests {
         );
         let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
         let art = app.art.as_ref().unwrap();
-        for texture in [&art.logo, &art.ball, &art.peg] {
+        for texture in [
+            &art.logo,
+            &app.browser.strip(true).sprite,
+            &app.browser.strip(false).sprite,
+        ] {
             assert!(primitives.iter().any(|item|matches!(&item.primitive,egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id==texture.0.id() && !mesh.indices.is_empty())));
         }
     }
