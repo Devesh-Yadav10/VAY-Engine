@@ -12,6 +12,10 @@ use std::{
 pub enum Project {
     Canvas {
         level: builder::Level,
+        #[serde(default)]
+        following: Vec<builder::Level>,
+        #[serde(default)]
+        rules: String,
     },
     DropLab {
         scene: Scene,
@@ -29,11 +33,15 @@ impl Project {
     pub fn blank() -> Self {
         Self::Canvas {
             level: Default::default(),
+            following: vec![],
+            rules: String::new(),
         }
     }
     pub fn copper() -> Self {
         Self::Canvas {
             level: builder::Level::copper(),
+            following: vec![],
+            rules: String::new(),
         }
     }
     pub fn sample() -> Self {
@@ -51,7 +59,19 @@ impl Project {
     }
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Canvas { level } => level.validate(),
+            Self::Canvas {
+                level,
+                following,
+                rules,
+            } => {
+                if following.len() > 15 || rules.len() > 16384 {
+                    return Err("Project exceeds scene or script limit".into());
+                }
+                for l in std::iter::once(level).chain(following) {
+                    l.validate()?;
+                }
+                Ok(())
+            }
             Self::SignalRun {
                 objects,
                 map,
@@ -83,17 +103,34 @@ impl Project {
             }
         }
     }
+    pub fn playable(&self) -> Result<(), String> {
+        if let Self::Canvas {
+            level, following, ..
+        } = self
+        {
+            for (i, l) in std::iter::once(level).chain(following).enumerate() {
+                l.playable().map_err(|e| format!("Scene {}: {e}", i + 1))?;
+                if i < following.len() && !l.has_exit() {
+                    return Err(format!("Scene {} needs an exit", i + 1));
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn read(path: &Path) -> Result<Self, String> {
-        if fs::metadata(path).map_err(err)?.len() > 1024 * 1024 {
-            return Err("Project exceeds 1 MiB".into());
+        if fs::metadata(path).map_err(err)?.len() > 8 * 1024 * 1024 {
+            return Err("Project exceeds 8 MiB".into());
         }
         let p: Self = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
         p.validate()?;
         Ok(p)
     }
-    fn write(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn write(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
         let bytes = serde_json::to_vec_pretty(self).map_err(err)?;
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("Project exceeds 8 MiB".into());
+        }
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -126,9 +163,7 @@ impl Project {
     ) -> Result<PathBuf, String> {
         self.validate()?;
         valid_name(name)?;
-        if let Self::Canvas { level } = self {
-            level.playable()?;
-        }
+        self.playable()?;
         fs::create_dir_all(root).map_err(err)?;
         let out = root.join(name);
         fs::create_dir(&out).map_err(|e| {
@@ -142,7 +177,12 @@ impl Project {
             self.write(&out.join("game.json"))?;
             {
                 let names: Vec<&String> = match self {
-                    Self::Canvas { level } => level.textures(),
+                    Self::Canvas {
+                        level, following, ..
+                    } => std::iter::once(level)
+                        .chain(following)
+                        .flat_map(|s| s.textures())
+                        .collect(),
                     Self::DropLab { style, .. } => vec![&style.ball, &style.peg],
                     Self::SignalRun { map, .. } => {
                         map.textures.iter().filter(|n| !n.is_empty()).collect()
@@ -236,11 +276,9 @@ impl Workspace {
     }
 }
 impl DropLab {
-    fn snapshot(&self) -> Project {
+    pub(crate) fn snapshot(&self) -> Project {
         if let Some(b) = &self.workspace.builder {
-            return Project::Canvas {
-                level: b.level.clone(),
-            };
+            return b.document();
         }
         if let Some(run) = &self.workspace.signal {
             Project::SignalRun {
@@ -256,6 +294,8 @@ impl DropLab {
         }
     }
     pub fn switch_project(&mut self, p: Project) {
+        self.checkpoint();
+        self.track(&p);
         self.workspace.start = false;
         self.watch = Default::default();
         self.editor.clear();
@@ -267,8 +307,17 @@ impl DropLab {
         self.status.clear();
         self.workspace.builder = None;
         self.workspace.signal = match p {
-            Project::Canvas { level } => {
-                self.workspace.builder = Some(builder::Builder::new(level, self.workspace.player));
+            Project::Canvas {
+                level,
+                following,
+                rules,
+            } => {
+                self.workspace.builder = Some(builder::Builder::campaign(
+                    level,
+                    following,
+                    rules,
+                    self.workspace.player,
+                ));
                 None
             }
             Project::DropLab { scene, style } => {
@@ -298,7 +347,7 @@ impl DropLab {
             return;
         }
         egui::TopBottomPanel::top("projects").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let art = self.art.get_or_insert_with(|| art::Art::new(ctx));
                 ui.image((art.logo.0.id(), Size::splat(35.)));
                 ui.strong("VAY Engine");
@@ -306,6 +355,7 @@ impl DropLab {
                 ui.separator();
                 if ui.button("Projects & export").clicked() {
                     self.workspace.refresh();
+                    self.recovery.scan();
                     self.workspace.open = true;
                     self.browser.open = false;
                 }
@@ -327,6 +377,9 @@ impl DropLab {
                 {
                     self.workspace.pending = Some(Project::sample());
                     self.workspace.open = true;
+                }
+                if !self.recovery.status.is_empty() {
+                    ui.small(&self.recovery.status);
                 }
             });
         });
@@ -415,6 +468,12 @@ impl DropLab {
                     ui.colored_label(GOLD, &self.workspace.message);
                 }
                 ui.separator();
+                if let Some(file) = self.recovery.menu(ui) {
+                    match Project::read(&file) {
+                        Ok(p) => self.workspace.pending = Some(p),
+                        Err(e) => self.workspace.message = e,
+                    }
+                }
                 ui.heading("Saved snapshots");
                 if self.workspace.entries.is_empty() {
                     ui.weak("No projects saved yet.");

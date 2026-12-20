@@ -161,7 +161,7 @@ impl Builder {
                 l.hud.push(h);
             }
         });
-        ui.small("Insert {score}, {total} or {time} in text.");
+        ui.small("Use {score}, {total}, {time}, {points} or {scene}.");
         let mut remove = None;
         for (i, h) in l.hud.iter_mut().enumerate() {
             ui.push_id(i, |ui| {
@@ -416,6 +416,8 @@ impl Builder {
             let text = h
                 .text
                 .replace("{score}", &score.to_string())
+                .replace("{points}", &self.rules.score.to_string())
+                .replace("{scene}", &(self.index + 1).to_string())
                 .replace("{total}", &total.to_string())
                 .replace("{time}", &format!("{time:.1}"));
             let font = egui::FontId::proportional((h.size * k).max(9.));
@@ -428,6 +430,7 @@ impl Builder {
         }
         if let Some(r) = &self.run {
             let message = match r.status {
+                Outcome::Won if self.index < self.others.len() => "Scene complete  /  Next scene…",
                 Outcome::Won => "Level complete  /  R to replay",
                 Outcome::Lost => "Try again  /  R to restart",
                 _ if self.paused => "Paused",
@@ -447,9 +450,22 @@ impl Builder {
     }
     pub fn show(&mut self, ctx: &egui::Context, player: bool, blocked: bool) {
         self.textures.ensure(ctx);
+        if !player && self.rules.window(ctx) && self.run.is_some() {
+            self.play();
+        }
+        let blocked = blocked || self.rules.editing();
         egui::TopBottomPanel::top("level controls").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(MINT, &self.level.title);
+                ui.colored_label(
+                    MINT,
+                    format!(
+                        "{:02} / {:02}    {}",
+                        self.index + 1,
+                        self.others.len() + 1,
+                        self.level.title
+                    ),
+                );
+                self.rules.controls(ui, player);
                 if !player
                     && ui
                         .button(if self.run.is_some() { "Stop" } else { "Play" })
@@ -459,13 +475,7 @@ impl Builder {
                         self.run = None;
                         self.paused = false;
                     } else {
-                        match Run::new(&self.level) {
-                            Ok(r) => {
-                                self.run = Some(r);
-                                self.notice.clear()
-                            }
-                            Err(e) => self.notice = e,
-                        }
+                        self.play();
                     }
                 }
                 if self.run.is_some() {
@@ -476,8 +486,7 @@ impl Builder {
                         self.paused = !self.paused
                     }
                     if ui.button("Restart").clicked() {
-                        self.run = Run::new(&self.level).ok();
-                        self.paused = false;
+                        self.play();
                     }
                     ui.weak(if self.level.gravity > 0. {
                         "A / D or arrows   ·   Space to jump   ·   R to retry"
@@ -496,6 +505,7 @@ impl Builder {
             });
         });
         if self.run.is_none() && !player {
+            egui::TopBottomPanel::top("scenes").show(ctx, |ui| self.scene_bar(ui));
             egui::SidePanel::left("builder hierarchy")
                 .default_width(204.)
                 .show(ctx, |ui| {
@@ -529,14 +539,24 @@ impl Builder {
                     )
                 });
                 if reset {
+                    self.delay = 0.;
+                    self.rules.restart();
                     *r = Run::new(&self.level).unwrap();
                     self.paused = false;
                 }
                 if !self.paused && r.status == Outcome::Running {
-                    r.advance(&self.level, input, jump, dt);
+                    r.update(&self.level, input, jump, dt, &mut self.rules);
                     ctx.request_repaint();
                 }
             }
+        }
+        if !blocked
+            && self.run.as_ref().is_some_and(|r| r.status == Outcome::Won)
+            && self.index < self.others.len()
+            && !self.paused
+        {
+            self.advance_scene(ctx.input(|i| i.unstable_dt));
+            ctx.request_repaint();
         }
         egui::CentralPanel::default().show(ctx, |ui| self.canvas(ui));
     }

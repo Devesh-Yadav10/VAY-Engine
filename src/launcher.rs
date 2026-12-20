@@ -21,95 +21,161 @@ impl DropLab {
                         });
                     });
                     ui.add_space(14.);
-                    let w = (ui.available_width() - 12.) * 0.5;
-                    ui.horizontal(|ui| {
-                        for (label, subtitle, color, signal) in [
-                            ("Drop Lab", "Physics  ·  Sprites  ·  Particles", GOLD, false),
-                            ("Signal Run", "Tilemaps  ·  Lighting  ·  Lua", MINT, true),
-                        ] {
-                            let (rect, res) =
-                                ui.allocate_exact_size(Size::new(w, 140.), egui::Sense::click());
-                            let paint = ui.painter_at(rect);
-                            paint.rect_filled(
-                                rect,
-                                10.,
-                                if res.hovered() {
-                                    C::from_rgb(35, 52, 73)
-                                } else {
-                                    C::from_rgb(21, 33, 51)
-                                },
-                            );
-                            for n in 0..7 {
-                                let c = rect.min
-                                    + egui::vec2(
-                                        25. + n as f32 * 25.,
-                                        28. + if n % 2 == 0 { 0. } else { 12. },
-                                    );
-                                if signal {
-                                    paint.rect_filled(
-                                        egui::Rect::from_center_size(c, Size::splat(13.)),
-                                        2.,
-                                        color,
-                                    );
-                                } else {
-                                    paint.circle_stroke(c, 6., (3., color));
+                    let w = (ui.available_width() - 10.) * 0.5;
+                    for row in 0..2 {
+                        ui.horizontal(|ui| {
+                            for col in 0..2 {
+                                let slot = row * 2 + col;
+                                let (title, subtitle, accent) = match slot {
+                                    0 => ("Blank 2D", "New scene  /  top-down or platformer", MINT),
+                                    1 => (
+                                        "Copper Crossing",
+                                        "Platformer  /  camera and collisions",
+                                        GOLD,
+                                    ),
+                                    2 => (
+                                        "Drop Lab",
+                                        "Physics  /  sprites and particles",
+                                        C::from_rgb(129, 185, 255),
+                                    ),
+                                    _ => (
+                                        "Signal Run",
+                                        "Tilemap  /  lighting and Lua",
+                                        C::from_rgb(245, 142, 162),
+                                    ),
+                                };
+                                let (rect, response) = ui
+                                    .allocate_exact_size(Size::new(w, 117.), egui::Sense::click());
+                                let paint = ui.painter_at(rect);
+                                let hot = response.hovered() || response.has_focus();
+                                paint.rect_filled(
+                                    rect,
+                                    9.,
+                                    if hot {
+                                        C::from_rgb(32, 53, 73)
+                                    } else {
+                                        C::from_rgb(21, 32, 49)
+                                    },
+                                );
+                                paint.rect_stroke(
+                                    rect,
+                                    9.,
+                                    (1., if hot { accent } else { C::from_rgb(41, 57, 80) }),
+                                    egui::StrokeKind::Inside,
+                                );
+                                let point = |x, y| rect.min + egui::vec2(x, y);
+                                match slot {
+                                    0 => {
+                                        for x in 0..7 {
+                                            for y in 0..3 {
+                                                paint.circle_filled(
+                                                    point(
+                                                        20. + x as f32 * 14.,
+                                                        16. + y as f32 * 12.,
+                                                    ),
+                                                    1.5,
+                                                    accent,
+                                                );
+                                            }
+                                        }
+                                        for d in [Size::X, Size::Y] {
+                                            paint.line_segment(
+                                                [
+                                                    point(62., 28.) - d * 9.,
+                                                    point(62., 28.) + d * 9.,
+                                                ],
+                                                (3., accent),
+                                            );
+                                        }
+                                    }
+                                    1 => {
+                                        for (x, y) in [(17., 40.), (55., 32.), (93., 24.)] {
+                                            paint.rect_filled(
+                                                egui::Rect::from_min_size(
+                                                    point(x, y),
+                                                    egui::vec2(30., 5.),
+                                                ),
+                                                1.,
+                                                accent,
+                                            );
+                                            paint.circle_stroke(
+                                                point(x + 15., y - 10.),
+                                                4.,
+                                                (2., GOLD),
+                                            );
+                                        }
+                                    }
+                                    2 => {
+                                        for j in 0..3 {
+                                            for i in 0..5 {
+                                                paint.circle_stroke(
+                                                    point(
+                                                        21. + i as f32 * 19. + (j % 2) as f32 * 9.,
+                                                        14. + j as f32 * 14.,
+                                                    ),
+                                                    3.,
+                                                    (1.5, accent),
+                                                );
+                                            }
+                                        }
+                                        paint.circle_filled(point(59., 27.), 5., GOLD);
+                                    }
+                                    _ => {
+                                        let pts = vec![
+                                            point(22., 30.),
+                                            point(50., 15.),
+                                            point(78., 40.),
+                                            point(110., 20.),
+                                        ];
+                                        paint.line_segment([pts[0], pts[1]], (1., accent));
+                                        paint.line_segment([pts[1], pts[2]], (1., accent));
+                                        paint.line_segment([pts[2], pts[3]], (1., accent));
+                                        for p in pts {
+                                            paint.circle_filled(p, 5., accent);
+                                        }
+                                    }
+                                }
+                                paint.text(
+                                    rect.right_top() + egui::vec2(-17., 16.),
+                                    egui::Align2::RIGHT_TOP,
+                                    format!("0{}", slot + 1),
+                                    egui::FontId::monospace(13.),
+                                    accent,
+                                );
+                                paint.text(
+                                    point(17., 56.),
+                                    egui::Align2::LEFT_TOP,
+                                    title,
+                                    egui::FontId::proportional(22.),
+                                    C::WHITE,
+                                );
+                                paint.text(
+                                    point(17., 87.),
+                                    egui::Align2::LEFT_TOP,
+                                    subtitle,
+                                    egui::FontId::proportional(13.),
+                                    accent,
+                                );
+                                if response
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    choice = Some(match slot {
+                                        0 => project::Project::blank(),
+                                        1 => project::Project::copper(),
+                                        2 => project::Project::board(),
+                                        _ => project::Project::sample(),
+                                    });
                                 }
                             }
-                            for (y, text, size, tint) in
-                                [(66., label, 24., C::WHITE), (103., subtitle, 14., color)]
-                            {
-                                paint.text(
-                                    rect.min + egui::vec2(18., y),
-                                    egui::Align2::LEFT_TOP,
-                                    text,
-                                    egui::FontId::proportional(size),
-                                    tint,
-                                );
-                            }
-                            if res
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                choice = Some(if signal {
-                                    project::Project::sample()
-                                } else {
-                                    project::Project::board()
-                                });
-                            }
-                        }
-                    });
-                    ui.add_space(10.);
-                    ui.horizontal(|ui| {
-                        for (label, blank) in [
-                            ("+   Blank 2D scene", true),
-                            ("Copper Crossing   /   Platformer", false),
-                        ] {
-                            if ui
-                                .add_sized(
-                                    [w, 50.],
-                                    egui::Button::new(
-                                        egui::RichText::new(label).size(17.).color(if blank {
-                                            MINT
-                                        } else {
-                                            GOLD
-                                        }),
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                choice = Some(if blank {
-                                    project::Project::blank()
-                                } else {
-                                    project::Project::copper()
-                                });
-                            }
-                        }
-                    });
+                        });
+                    }
                     ui.add_space(20.);
                     ui.horizontal(|ui| {
                         ui.heading("Saved projects");
                         if ui.button("Refresh").clicked() {
                             self.workspace.refresh();
+                            self.recovery.scan();
                         }
                         ui.add(
                             egui::TextEdit::singleline(&mut self.workspace.filter)
@@ -117,7 +183,7 @@ impl DropLab {
                         );
                     });
                     ui.separator();
-                    let mut open: Option<PathBuf> = None;
+                    let mut open: Option<PathBuf> = self.recovery.menu(ui);
                     let filter = self.workspace.filter.to_lowercase();
                     let mut count = 0;
                     for path in &self.workspace.entries {

@@ -1,6 +1,7 @@
 //! A level document and a separate play session. Editing never advances physics.
 use super::*;
 use serde::{Deserialize, Serialize};
+mod sequence;
 mod ui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,7 +90,7 @@ impl Default for Label {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
-    title: String,
+    pub(crate) title: String,
     width: f32,
     gravity: f32,
     speed: f32,
@@ -120,6 +121,9 @@ impl Default for Level {
     }
 }
 impl Level {
+    pub fn has_exit(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind == Exit)
+    }
     pub fn copper() -> Self {
         let mut l = Self {
             title: "Copper Crossing".into(),
@@ -347,20 +351,30 @@ impl Run {
     fn score(&self) -> usize {
         self.taken.iter().filter(|v| **v).count()
     }
+    #[cfg(test)]
     fn advance(&mut self, l: &Level, input: Vec2, jump: bool, dt: f32) {
+        self.update(l, input, jump, dt, &mut Default::default());
+    }
+    fn update(&mut self, l: &Level, input: Vec2, jump: bool, dt: f32, rules: &mut rules::Rules) {
+        let total = l.nodes.iter().filter(|n| n.kind == Pickup).count();
         self.acc += dt.clamp(0., 0.1);
         self.jump |= jump;
         while self.acc >= DT && self.status == Outcome::Running {
             self.acc -= DT;
+            if self.time == 0. {
+                rules.event("start", 0., 0., self.pos, total);
+            }
             self.time += DT;
+            let instructions = rules.event("update", self.time, DT, self.pos, total - self.score());
+            let pace = instructions.movement.unwrap_or(l.speed);
             let p = &l.nodes[self.player];
-            let mut speed = input.normalize_or_zero() * l.speed;
+            let mut speed = input.normalize_or_zero() * pace;
             if l.gravity > 0. {
                 if self.jump && self.grounded {
-                    self.vy = -l.jump
+                    self.vy = -instructions.jump.unwrap_or(l.jump)
                 }
                 self.vy = (self.vy + l.gravity * DT).min(18.);
-                speed = Vec2::new(input.x * l.speed, self.vy);
+                speed = Vec2::new(input.x * pace, self.vy);
             }
             self.jump = false;
             self.grounded = false;
@@ -393,6 +407,7 @@ impl Run {
                 self.pos.y = self.pos.y.min(HEIGHT - p.half().y);
             }
             if self.pos.y > HEIGHT + p.half().y {
+                rules.event("loss", self.time, DT, self.pos, total - self.score());
                 self.status = Outcome::Lost;
                 return;
             }
@@ -406,10 +421,14 @@ impl Run {
                 }
                 match n.kind {
                     Hazard => {
+                        rules.event("loss", self.time, DT, self.pos, total - self.score());
                         self.status = Outcome::Lost;
                         return;
                     }
-                    Pickup => self.taken[i] = true,
+                    Pickup => {
+                        self.taken[i] = true;
+                        rules.event("collect", self.time, DT, self.pos, total - self.score());
+                    }
                     Exit => exit = true,
                     _ => {}
                 }
@@ -420,6 +439,7 @@ impl Run {
                 .enumerate()
                 .all(|(i, n)| n.kind != Pickup || self.taken[i]);
             if exit && all {
+                rules.event("win", self.time, DT, self.pos, 0);
                 self.status = Outcome::Won
             }
         }
@@ -427,6 +447,11 @@ impl Run {
 }
 pub struct Builder {
     pub level: Level,
+    others: Vec<Level>,
+    index: usize,
+    delay: f32,
+    remove_pending: bool,
+    rules: rules::Rules,
     selected: Option<usize>,
     pub textures: browser::Browser,
     run: Option<Run>,
@@ -441,6 +466,11 @@ impl Builder {
         let run = if player { Run::new(&level).ok() } else { None };
         Self {
             level,
+            others: vec![],
+            index: 0,
+            delay: 0.,
+            remove_pending: false,
+            rules: Default::default(),
             selected: None,
             textures: Default::default(),
             run,

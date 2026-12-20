@@ -17,48 +17,63 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable test --locked
       - run: cargo +stable build --locked
-      - name: Verify Windows demo archive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/export.ps1 -DebugBuild
-      - name: Save Windows test build
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: VAY-Engine-Windows-Debug
-          path: target/debug/vay-engine.exe
-          if-no-files-found: error
-          retention-days: 7
 
-      - name: Export and verify standalone Signal Run
-        if: runner.os == 'Windows'
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - name: Optimize editor and export players
         shell: pwsh
         run: |
-          ./target/debug/vay-engine.exe --export-sample dist
-          if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
-          ./dist/SignalRun/vay-player.exe --check-game
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid player bundle' }
-      - name: Save private sample bundle
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          cargo +stable build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+          ./target/release/vay-engine.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Editor check failed' }
+          foreach ($game in @('SignalRun', 'CopperCrossing')) {
+            $flag = if ($game -eq 'SignalRun') { '--export-sample' } else { '--export-copper' }
+            ./target/release/vay-engine.exe $flag dist
+            if ($LASTEXITCODE -ne 0) { throw "Export failed for $game" }
+            & "./dist/$game/vay-player.exe" --check-game
+            if ($LASTEXITCODE -ne 0) { throw "Invalid bundle for $game" }
+          }
+      - name: Save VAY-Engine-Portable
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: SignalRun-Windows-Debug
+          name: VAY-Engine-Portable-Windows-1.0.0
+          path: target/release/vay-engine.exe
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save SignalRun
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalRun-Windows-1.0.0
           path: dist/SignalRun/
           if-no-files-found: error
-          retention-days: 7
-      - name: Export and verify Copper Crossing
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./target/debug/vay-engine.exe --export-copper dist
-          if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
-          ./dist/CopperCrossing/vay-player.exe --check-game
-          if ($LASTEXITCODE -ne 0) { throw 'Invalid player bundle' }
-      - name: Save private platformer build
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          retention-days: 14
+      - name: Save CopperCrossing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: CopperCrossing-Windows-Debug
+          name: CopperCrossing-Windows-1.0.0
           path: dist/CopperCrossing/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+      - name: Build and test Windows installer
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          ./scripts/package.ps1 -SmokeTest
+      - name: Save VAY-Engine-Installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VAY-Engine-Installer-Windows-1.0.0
+          path: dist/VAY-Engine-1.0.0-Setup.exe
+          if-no-files-found: error
+          retention-days: 14

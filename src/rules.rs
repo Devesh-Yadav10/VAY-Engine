@@ -1,4 +1,4 @@
-//! Signal Run gameplay callbacks. No filesystem, import, or host handles.
+//! Gameplay callbacks for Signal Run and the scene builder. No filesystem, import, or host handles.
 use super::*;
 use mlua::{ChunkMode, HookTriggers, Lua, StdLib, Table};
 pub const EXAMPLE: &str = r#"local bonus = 0
@@ -20,6 +20,8 @@ pub struct Runtime {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Action {
     pub speed: f32,
+    pub movement: Option<f32>,
+    pub jump: Option<f32>,
     pub patrol: f32,
     pub points: u32,
 }
@@ -27,6 +29,8 @@ impl Default for Action {
     fn default() -> Self {
         Self {
             speed: 4.5,
+            movement: None,
+            jump: None,
             patrol: 1.,
             points: 0,
         }
@@ -63,13 +67,17 @@ impl Runtime {
         else {
             return Ok(Action::default());
         };
-        let speed = out.get::<Option<f32>>("speed")?.unwrap_or(4.5);
+        let movement = out.get::<Option<f32>>("speed")?;
+        let speed = movement.unwrap_or(4.5);
+        let jump = out.get::<Option<f32>>("jump")?;
         let patrol = out.get::<Option<f32>>("patrol")?.unwrap_or(1.);
         let points = out.get::<Option<u32>>("points")?.unwrap_or(0);
-        if !speed.is_finite() || !patrol.is_finite() {
+        if !speed.is_finite() || !patrol.is_finite() || jump.is_some_and(|v| !v.is_finite()) {
             return Err(mlua::Error::runtime("Expected finite speeds"));
         }
         Ok(Action {
+            movement: movement.map(|v| v.clamp(0., 10.)),
+            jump: jump.map(|v| v.clamp(1., 16.)),
             speed: speed.clamp(0., 10.),
             patrol: patrol.clamp(0., 2.),
             points: points.min(10000),

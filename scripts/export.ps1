@@ -8,7 +8,7 @@ try {
     $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
     $exe = Join-Path $metadata.target_directory "$profile/vay-engine.exe"
     New-Item -ItemType Directory -Force -Path dist | Out-Null
-    $zip = if ($DebugBuild) { 'dist/DropLab-Debug.zip' } else { 'dist/DropLab-Windows.zip' }
+    $zip = if ($DebugBuild) { 'dist/VAY-Engine-Debug.zip' } else { 'dist/VAY-Engine-Windows.zip' }
     Compress-Archive -Path $exe -DestinationPath $zip -Force
     $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
     try {

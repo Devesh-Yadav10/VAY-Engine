@@ -8,6 +8,7 @@ mod history;
 mod launch;
 mod launcher;
 mod project;
+mod recovery;
 mod rules;
 mod signal;
 mod studio;
@@ -29,6 +30,7 @@ const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
     studio: studio::Studio,
+    recovery: recovery::Recovery,
     workspace: project::Workspace,
     editor: editor::Editor,
     browser: browser::Browser,
@@ -63,6 +65,7 @@ impl DropLab {
         Self {
             workspace: Default::default(),
             studio: Default::default(),
+            recovery: Default::default(),
             editor: Default::default(),
             browser: browser::Browser::from_board(BOARD),
             art: None,
@@ -372,6 +375,9 @@ impl DropLab {
     }
 }
 impl eframe::App for DropLab {
+    fn on_exit(&mut self) {
+        self.checkpoint();
+    }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if !self.workspace.player {
             self.watch.poll(ctx, &mut self.browser.style.curve);
@@ -380,6 +386,7 @@ impl eframe::App for DropLab {
             self.launcher(ctx);
             return;
         }
+        self.monitor(ctx);
         self.projects(ctx);
         self.dock(ctx, frame.info().cpu_usage);
         if let Some(b) = &mut self.workspace.builder {
@@ -466,13 +473,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let player = exe.file_stem().is_some_and(|s| s == "vay-player");
     let arg = std::env::args().nth(1);
     let mut game = None;
+    if !player && arg.as_deref() == Some("--self-test") {
+        project::Project::copper().playable()?;
+        let ctx = egui::Context::default();
+        let mut app = DropLab::with_audio(None);
+        let frame = ctx.run(Default::default(), |ctx| app.launcher(ctx));
+        if ctx
+            .tessellate(frame.shapes, frame.pixels_per_point)
+            .is_empty()
+        {
+            return Err("Launcher produced no drawing commands".into());
+        }
+        app.fire(8.);
+        if app.sim.active() != 1 {
+            return Err("Launch test failed".into());
+        }
+        eframe::icon_data::from_png_bytes(art::LOGO)?;
+        return Ok(());
+    }
     if player {
         let dir = exe.parent().ok_or("Player directory missing")?;
         std::env::set_current_dir(dir)?;
         let p = project::Project::read(&dir.join("game.json"))?;
-        if let project::Project::Canvas { level } = &p {
-            level.playable()?;
-        }
+        p.playable()?;
         if arg.as_deref() == Some("--check-game") {
             return Ok(());
         }
@@ -506,13 +529,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if player { "VAY Player" } else { "VAY Engine" },
         opts,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let mut visuals = egui::Visuals::dark();
+            visuals.panel_fill = C::from_rgb(18, 26, 41);
+            visuals.window_fill = C::from_rgb(21, 32, 49);
+            visuals.extreme_bg_color = INK;
+            visuals.widgets.inactive.bg_fill = C::from_rgb(39, 53, 75);
+            visuals.widgets.hovered.bg_fill = C::from_rgb(48, 79, 94);
+            visuals.selection.bg_fill = C::from_rgb(23, 88, 84);
+            visuals.selection.stroke = egui::Stroke::new(1_f32, MINT);
+            cc.egui_ctx.set_visuals(visuals);
+            cc.egui_ctx.style_mut(|s| {
+                s.spacing.item_spacing = egui::vec2(7., 6.);
+                s.spacing.button_padding = egui::vec2(8., 5.);
+                s.spacing.slider_width = 92.;
+                s.spacing.interact_size.y = 23.;
+            });
             let mut app = DropLab::new();
             if let Some(p) = game {
                 app.workspace.player = true;
                 app.switch_project(p);
             } else {
                 app.studio.init();
+                app.recovery.scan();
                 app.workspace.start = true;
                 app.workspace.refresh();
             }
