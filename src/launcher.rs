@@ -8,18 +8,58 @@ impl DropLab {
             .frame(egui::Frame::NONE.fill(INK).inner_margin(24.))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let art = self.art.get_or_insert_with(|| art::Art::new(ctx));
-                        ui.image((art.logo.0.id(), Size::splat(80.)));
-                        ui.vertical(|ui| {
-                            ui.add_space(12.);
-                            ui.colored_label(
-                                MINT,
-                                concat!("VAY ENGINE    /    ", env!("CARGO_PKG_VERSION")),
-                            );
-                            ui.heading("Start a project");
-                        });
-                    });
+                    let art = self.art.get_or_insert_with(|| art::Art::new(ctx));
+                    let height = (ui.available_width() * 0.14).clamp(90., 124.);
+                    let (rect, _) = ui.allocate_exact_size(
+                        Size::new(ui.available_width(), height + 24.),
+                        egui::Sense::hover(),
+                    );
+                    let paint = ui.painter_at(rect);
+                    paint.rect_filled(rect, 8., C::from_rgb(5, 9, 15));
+                    let logo = egui::Rect::from_min_size(
+                        rect.min + egui::vec2(18., 12.),
+                        Size::new(height * 470. / 224., height),
+                    );
+                    paint.image(
+                        art.engraving.id(),
+                        logo,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                        C::WHITE,
+                    );
+                    let x = logo.right() + 26.;
+                    let mid = rect.center().y;
+                    paint.line_segment(
+                        [egui::pos2(x, mid - 32.), egui::pos2(x, mid + 32.)],
+                        (1., C::from_rgb(49, 69, 80)),
+                    );
+                    for (y, txt, font, color) in [
+                        (
+                            -25.,
+                            "[ VAY STUDIOS ]".to_string(),
+                            egui::FontId::monospace(12.),
+                            C::from_rgb(222, 149, 81),
+                        ),
+                        (
+                            0.,
+                            format!("VAY Engine  v{}", brand::VERSION),
+                            egui::FontId::monospace(22.),
+                            C::WHITE,
+                        ),
+                        (
+                            26.,
+                            "$ select project _".to_string(),
+                            egui::FontId::monospace(14.),
+                            C::from_rgb(88, 185, 184),
+                        ),
+                    ] {
+                        paint.text(
+                            egui::pos2(x + 22., mid + y),
+                            egui::Align2::LEFT_CENTER,
+                            txt,
+                            font,
+                            color,
+                        );
+                    }
                     ui.add_space(14.);
                     let w = (ui.available_width() - 10.) * 0.5;
                     for row in 0..2 {
@@ -223,7 +263,8 @@ fn launcher_renders_without_opening_a_game() {
     app.workspace.start = true;
     let out = ctx.run(Default::default(), |ctx| app.launcher(ctx));
     assert!(app.workspace.start);
-    assert!(!out.shapes.is_empty());
+    let id = app.art.as_ref().unwrap().engraving.id();
+    assert!(ctx.tessellate(out.shapes,out.pixels_per_point).iter().any(|p|matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id&&!m.indices.is_empty())));
     app.switch_project(project::Project::sample());
     assert!(!app.workspace.start);
 }

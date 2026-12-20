@@ -4,10 +4,16 @@ pub const LOGO: &[u8] = include_bytes!("../assets/vay.png");
 
 pub struct Art {
     pub logo: Sprite,
+    pub engraving: egui::TextureHandle,
 }
 impl Art {
     pub fn new(ctx: &egui::Context) -> Self {
         Self {
+            engraving: ctx.load_texture(
+                "VAY terminal engraving",
+                crate::brand::pixels(),
+                egui::TextureOptions::LINEAR,
+            ),
             logo: Sprite::png(ctx, "VAY", LOGO).expect("embedded logo"),
         }
     }

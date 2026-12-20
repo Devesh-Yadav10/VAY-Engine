@@ -2,11 +2,17 @@
 
 ## Install or run the editor
 
-On 64-bit Windows, extract the private installer archive and run VAY-Engine-1.0.0-Setup.exe. It installs for the current user. The Start menu contains the editor, this guide and a shortcut to the writable workspace under `%LOCALAPPDATA%\VAY Engine\Workspace`. Use the Start menu shortcut to keep your files together. Uninstalling leaves the workspace intact.
+On 64-bit Windows, extract the private installer archive and run VAY-Engine-1.0.1-Setup.exe. It installs for the current user. The Start menu contains the editor, this guide and a shortcut to the writable workspace under `%LOCALAPPDATA%\VAY Engine\Workspace`. Use the Start menu shortcut to keep your files together. Uninstalling leaves the workspace intact.
 
 For portable use, extract the editor to a writable folder and launch `vay-engine.exe` from that folder. For a standalone game, extract its entire archive and run `vay-player.exe`. Keep its filename, game.json and companion sprites together. Only open games and scripts you trust. The private builds are unsigned.
 
 The editor needs a graphics adapter supported by wgpu. Audio is optional. If the window fails to open, update your graphics driver and start the executable from PowerShell to see startup errors. For an installation check without graphics or sound, use `./vay-engine.exe --self-test`.
+
+## Terminal engraving
+
+Launch the editor from a UTF-8 terminal at least 47 columns wide to see the VAY banner. In Windows Terminal, run `.\vay-engine.exe --banner` from the editor folder to print it and exit. On Linux use `./vay-engine --banner`. Set `NO_COLOR` for plain text, or use `--no-banner` to launch the editor without printing it. Redirected output from `--banner` contains plain text. Exports, self-tests and game players skip the startup banner.
+
+The same lettering appears on the launcher. Hover over the VAY icon in an open project to see it again.
 
 ## Build a two-scene game
 

@@ -1,7 +1,7 @@
 [Setup]
 AppId=VAYEngine.Desktop
 AppName=VAY Engine
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppPublisher=VAY Studios
 DefaultDirName={localappdata}\Programs\VAY Engine
 DefaultGroupName=VAY Engine
@@ -9,7 +9,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=VAY-Engine-1.0.0-Setup
+OutputBaseFilename=VAY-Engine-1.0.1-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

@@ -41,7 +41,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: VAY-Engine-Portable-Windows-1.0.0
+          name: VAY-Engine-Portable-Windows-1.0.1
           path: target/release/vay-engine.exe
           if-no-files-found: error
           retention-days: 14
@@ -49,7 +49,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: SignalRun-Windows-1.0.0
+          name: SignalRun-Windows-1.0.1
           path: dist/SignalRun/
           if-no-files-found: error
           retention-days: 14
@@ -57,7 +57,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: CopperCrossing-Windows-1.0.0
+          name: CopperCrossing-Windows-1.0.1
           path: dist/CopperCrossing/
           if-no-files-found: error
           retention-days: 14
@@ -73,7 +73,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: VAY-Engine-Installer-Windows-1.0.0
-          path: dist/VAY-Engine-1.0.0-Setup.exe
+          name: VAY-Engine-Installer-Windows-1.0.1
+          path: dist/VAY-Engine-1.0.1-Setup.exe
           if-no-files-found: error
           retention-days: 14

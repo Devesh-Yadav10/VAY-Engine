@@ -1,4 +1,22 @@
+const VAY: &str = r#"
+███████╗          ██╗    ███████╗      ███████╗
+╚███████╗        ████╗   ╚███████╗    ███████╔╝
+ ╚███████╗      ██████╗   ╚███████╗  ███████╔╝
+  ╚███████╗    ████████╗   ╚███████╗███████╔╝
+   ╚███████╗  ████╔═████╗   ╚█████████████╔╝
+    ╚███████╗████╔╝ ╚████╗   ╚███████████╔╝
+     ╚██████████╔╝   ╚████╗   ╚█████████╔╝
+      ╚████████╔╝     ╚████╗   ╚███████╔╝
+       ╚██████╔╝  ██████████╗   ███████║
+        ╚████╔╝   ╚═════════╝  ███████╔╝
+         ╚═══╝                ███████╔╝
+                             ███████╔╝
+                            ███████╔╝
+                            ╚══════╝
+"#;
+
 mod art;
+mod brand;
 mod browser;
 mod builder;
 mod components;
@@ -472,6 +490,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     let player = exe.file_stem().is_some_and(|s| s == "vay-player");
     let arg = std::env::args().nth(1);
+    if !player && arg.as_deref() == Some("--banner") {
+        brand::print(true)?;
+        return Ok(());
+    }
+    if !player && arg.is_none() {
+        // A closed output stream should never prevent the editor from opening.
+        let _ = brand::print(false);
+    }
     let mut game = None;
     if !player && arg.as_deref() == Some("--self-test") {
         project::Project::copper().playable()?;
