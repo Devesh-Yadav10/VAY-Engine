@@ -10,7 +10,9 @@ The editor needs a graphics adapter supported by wgpu. Audio is optional. If the
 
 ## Terminal engraving
 
-Launch the editor from a UTF-8 terminal at least 47 columns wide to see the VAY banner. In Windows Terminal, run `.\vay-engine.exe --banner` from the editor folder to print it and exit. On Linux use `./vay-engine --banner`. Set `NO_COLOR` for plain text, or use `--no-banner` to launch the editor without printing it. Redirected output from `--banner` contains plain text. Exports, self-tests and game players skip the startup banner.
+Launch the editor from a UTF-8 terminal at least 68 columns wide to see the VAY banner. In Windows Terminal, run `.\vay-engine.exe --banner` from the editor folder to print it and exit. On Linux use `./vay-engine --banner`. Set `NO_COLOR` for plain text, or use `--no-banner` to launch the editor without printing it. Redirected output from `--banner` contains plain text. Exports, self-tests and game players skip the startup banner.
+
+For a shell-only version, run `bash scripts/vay.sh` from the source directory. It uses ANSI palette colors 173 and 73.
 
 The same lettering appears on the launcher. Hover over the VAY icon in an open project to see it again.
 

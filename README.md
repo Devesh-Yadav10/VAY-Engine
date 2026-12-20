@@ -4,7 +4,7 @@
 
 A private Rust engine for 2D games at VAY Studios. Start with **Blank 2D scene** or open **Copper Crossing** to inspect a complete platformer. **Drop Lab** and **Signal Run** retain their dedicated editors.
 
-Run `cargo run --locked -- --banner` for the [source engraving](src/main.rs) without opening the editor. The launcher and toolbar logo use the same block lettering.
+Run `bash scripts/vay.sh` or `cargo run --locked -- --banner` for the [source engraving](src/main.rs) without opening the editor. The launcher and toolbar logo use the same block lettering.
 
 ## Start here
 

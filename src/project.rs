@@ -351,7 +351,7 @@ impl DropLab {
                 let art = self.art.get_or_insert_with(|| art::Art::new(ctx));
                 ui.image((art.logo.0.id(), Size::splat(35.)))
                     .on_hover_ui(|ui| {
-                        ui.image((art.engraving.id(), Size::new(235., 112.)));
+                        ui.image((art.engraving.id(), Size::new(112. * brand::ASPECT, 112.)));
                         ui.monospace(format!("[ VAY ENGINE  /  v{} ]", brand::VERSION));
                     });
                 ui.strong("VAY Engine");

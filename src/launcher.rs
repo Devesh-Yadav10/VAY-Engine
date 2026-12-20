@@ -18,7 +18,7 @@ impl DropLab {
                     paint.rect_filled(rect, 8., C::from_rgb(5, 9, 15));
                     let logo = egui::Rect::from_min_size(
                         rect.min + egui::vec2(18., 12.),
-                        Size::new(height * 470. / 224., height),
+                        Size::new(height * brand::ASPECT, height),
                     );
                     paint.image(
                         art.engraving.id(),
@@ -37,7 +37,7 @@ impl DropLab {
                             -25.,
                             "[ VAY STUDIOS ]".to_string(),
                             egui::FontId::monospace(12.),
-                            C::from_rgb(222, 149, 81),
+                            C::from_rgb(215, 135, 95),
                         ),
                         (
                             0.,
@@ -49,7 +49,7 @@ impl DropLab {
                             26.,
                             "$ select project _".to_string(),
                             egui::FontId::monospace(14.),
-                            C::from_rgb(88, 185, 184),
+                            C::from_rgb(95, 175, 175),
                         ),
                     ] {
                         paint.text(

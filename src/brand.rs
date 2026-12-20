@@ -3,13 +3,16 @@ use crate::VAY;
 use eframe::egui;
 use std::io::{self, IsTerminal, Write};
 
-const COPPER: [u8; 3] = [222, 149, 81];
-const TEAL: [u8; 3] = [88, 185, 184];
+const COPPER: [u8; 3] = [215, 135, 95];
+const TEAL: [u8; 3] = [95, 175, 175];
 const CELL: [usize; 2] = [10, 16];
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-// The Y slopes right to the junction, then back to the left.
-const Y_START: [usize; 14] = [25, 25, 26, 27, 28, 29, 30, 31, 32, 31, 30, 29, 28, 28];
+// Column where each row switches from ANSI 173 to ANSI 73.
+const Y_START: [usize; 20] = [
+    41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 42, 43, 43, 43, 43, 42, 41, 40,
+];
+pub const ASPECT: f32 = 680. / 320.;
 
 fn rows() -> impl Iterator<Item = &'static str> {
     VAY.trim_matches('\n').lines()
@@ -19,16 +22,12 @@ fn terminal(colored: bool) -> String {
     let mut out = String::new();
     for (row, line) in rows().enumerate() {
         if colored {
-            let mut previous = None;
-            for (col, ch) in line.chars().enumerate() {
-                let rgb = if col < Y_START[row] { COPPER } else { TEAL };
-                if ch != ' ' && previous != Some(rgb) {
-                    let [r, g, b] = rgb;
-                    out.push_str(&format!("\x1b[38;2;{r};{g};{b}m"));
-                    previous = Some(rgb);
-                }
-                out.push(ch);
-            }
+            let split = line.char_indices().nth(Y_START[row]).unwrap().0;
+            let (left, right) = line.split_at(split);
+            out.push_str("\x1b[38;5;173m");
+            out.push_str(left);
+            out.push_str("\x1b[38;5;73m");
+            out.push_str(right);
             out.push_str("\x1b[0m");
         } else {
             out.push_str(line);
@@ -58,32 +57,7 @@ pub fn print(explicit: bool) -> io::Result<()> {
     stdout.lock().write_all(terminal(color).as_bytes())
 }
 
-// Rasterize the six box-drawing characters directly. The editor needs no
-// terminal font installed, and double strokes join even at fractional UI scales.
-fn ink(ch: char, x: usize, y: usize) -> bool {
-    let horizontal = matches!(y, 5 | 6 | 9 | 10);
-    let vertical = matches!(x, 2 | 3 | 6 | 7);
-    match ch {
-        '█' => true,
-        '═' => horizontal,
-        '║' => vertical,
-        '╔' | '╗' | '╚' | '╝' => {
-            let x = if matches!(ch, '╗' | '╝') {
-                9 - x
-            } else {
-                x
-            };
-            let y = if matches!(ch, '╚' | '╝') {
-                15 - y
-            } else {
-                y
-            };
-            (x >= 2 && y >= 5 && (x <= 3 || y <= 6)) || (x >= 6 && y >= 9 && (x <= 7 || y <= 10))
-        }
-        _ => false,
-    }
-}
-
+// Model the terminal block and 75% shade directly to avoid font substitution.
 pub fn pixels() -> egui::ColorImage {
     let [cw, ch] = CELL;
     let width = rows().map(|l| l.chars().count()).max().unwrap() * cw;
@@ -94,15 +68,13 @@ pub fn pixels() -> egui::ColorImage {
             let [r, g, b] = if col < Y_START[row] { COPPER } else { TEAL };
             for y in 0..ch {
                 for x in 0..cw {
-                    if ink(glyph, x, y) {
-                        let shade = if glyph != '█' || y == 0 {
-                            1.0
-                        } else if y == ch - 1 {
-                            0.53
-                        } else if (x + y) % 3 == 0 {
-                            0.74
-                        } else {
-                            0.91
+                    if glyph != ' ' {
+                        let shade = match glyph {
+                            '█' => 1.0,
+                            '▓' if (x + 2 * (y % 2)) % 4 == 0 => 0.14,
+                            '▓' if y == ch - 1 => 0.46,
+                            '▓' => 0.82,
+                            _ => continue,
                         };
                         let scale = |v: u8| (v as f32 * shade) as u8;
                         image[(col * cw + x, row * ch + y)] =
@@ -120,28 +92,27 @@ mod tests {
     #[test]
     fn grid_matches_source_and_colors_reset() {
         assert_eq!(rows().count(), Y_START.len());
-        assert_eq!(pixels().size, [470, 224]);
+        assert_eq!(pixels().size, [680, 320]);
         let plain = terminal(false);
         assert!(plain.starts_with(VAY.trim_matches('\n')));
         assert!(!plain.contains('\x1b'));
         let ansi = terminal(true);
-        assert_eq!(ansi.matches("\x1b[0m").count(), 14);
+        assert_eq!(ansi.matches("\x1b[0m").count(), 20);
         assert_eq!(
-            ansi.replace("\x1b[38;2;222;149;81m", "")
-                .replace("\x1b[38;2;88;185;184m", "")
+            ansi.replace("\x1b[38;5;173m", "")
+                .replace("\x1b[38;5;73m", "")
                 .replace("\x1b[0m", ""),
             plain
         );
-        for (i, line) in rows().enumerate() {
-            assert!(line.chars().all(|c| " █═║╔╗╚╝".contains(c)));
-            assert_ne!(line.chars().nth(Y_START[i]), Some(' '));
+        for line in rows() {
+            assert!(line.chars().all(|c| " █▓".contains(c)));
         }
     }
     #[test]
     fn both_halves_render() {
         let p = pixels();
         assert!(p[(0, 0)].r() > p[(0, 0)].g());
-        assert!(p[(250, 0)].g() > p[(250, 0)].r());
+        assert!(p[(410, 0)].g() > p[(410, 0)].r());
         assert_eq!(p[(150, 0)].a(), 0);
     }
 }
