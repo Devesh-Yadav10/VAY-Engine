@@ -1,5 +1,6 @@
 mod art;
 mod browser;
+mod builder;
 mod components;
 mod editor;
 mod effects;
@@ -381,6 +382,10 @@ impl eframe::App for DropLab {
         }
         self.projects(ctx);
         self.dock(ctx, frame.info().cpu_usage);
+        if let Some(b) = &mut self.workspace.builder {
+            b.show(ctx, self.workspace.player, self.workspace.open);
+            return;
+        }
         if let Some(signal) = &mut self.workspace.signal {
             signal.show(ctx, self.workspace.player, self.workspace.open);
             return;
@@ -465,17 +470,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dir = exe.parent().ok_or("Player directory missing")?;
         std::env::set_current_dir(dir)?;
         let p = project::Project::read(&dir.join("game.json"))?;
+        if let project::Project::Canvas { level } = &p {
+            level.playable()?;
+        }
         if arg.as_deref() == Some("--check-game") {
             return Ok(());
         }
         game = Some(p);
-    } else if arg.as_deref() == Some("--export-sample") {
+    } else if matches!(arg.as_deref(), Some("--export-sample" | "--export-copper")) {
         let root = std::env::args_os()
             .nth(2)
             .ok_or("Provide an output directory")?;
-        project::Project::sample().export(
+        let (p, name) = if arg.as_deref() == Some("--export-copper") {
+            (project::Project::copper(), "CopperCrossing")
+        } else {
+            (project::Project::sample(), "SignalRun")
+        };
+        p.export(
             std::path::Path::new(&root),
-            "SignalRun",
+            name,
             std::path::Path::new("sprites"),
             &exe,
         )?;

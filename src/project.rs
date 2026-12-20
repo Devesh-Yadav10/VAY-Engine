@@ -10,6 +10,9 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "game")]
 pub enum Project {
+    Canvas {
+        level: builder::Level,
+    },
     DropLab {
         scene: Scene,
         style: browser::Style,
@@ -23,6 +26,16 @@ pub enum Project {
     },
 }
 impl Project {
+    pub fn blank() -> Self {
+        Self::Canvas {
+            level: Default::default(),
+        }
+    }
+    pub fn copper() -> Self {
+        Self::Canvas {
+            level: builder::Level::copper(),
+        }
+    }
     pub fn sample() -> Self {
         Self::SignalRun {
             objects: signal::template(),
@@ -38,6 +51,7 @@ impl Project {
     }
     fn validate(&self) -> Result<(), String> {
         match self {
+            Self::Canvas { level } => level.validate(),
             Self::SignalRun {
                 objects,
                 map,
@@ -112,6 +126,9 @@ impl Project {
     ) -> Result<PathBuf, String> {
         self.validate()?;
         valid_name(name)?;
+        if let Self::Canvas { level } = self {
+            level.playable()?;
+        }
         fs::create_dir_all(root).map_err(err)?;
         let out = root.join(name);
         fs::create_dir(&out).map_err(|e| {
@@ -125,12 +142,13 @@ impl Project {
             self.write(&out.join("game.json"))?;
             {
                 let names: Vec<&String> = match self {
+                    Self::Canvas { level } => level.textures(),
                     Self::DropLab { style, .. } => vec![&style.ball, &style.peg],
                     Self::SignalRun { map, .. } => {
                         map.textures.iter().filter(|n| !n.is_empty()).collect()
                     }
                 };
-                for key in names {
+                for key in names.into_iter().collect::<std::collections::BTreeSet<_>>() {
                     if builtin(key) {
                         continue;
                     }
@@ -188,6 +206,7 @@ pub(crate) fn valid_name(s: &str) -> Result<(), String> {
 pub struct Workspace {
     pub player: bool,
     pub signal: Option<Signal>,
+    pub builder: Option<builder::Builder>,
     pub open: bool,
     name: String,
     pub message: String,
@@ -218,6 +237,11 @@ impl Workspace {
 }
 impl DropLab {
     fn snapshot(&self) -> Project {
+        if let Some(b) = &self.workspace.builder {
+            return Project::Canvas {
+                level: b.level.clone(),
+            };
+        }
         if let Some(run) = &self.workspace.signal {
             Project::SignalRun {
                 objects: run.actors.clone(),
@@ -241,7 +265,12 @@ impl DropLab {
         self.browser.stopped_reset();
         self.camera = Camera::fit(SIZE);
         self.status.clear();
+        self.workspace.builder = None;
         self.workspace.signal = match p {
+            Project::Canvas { level } => {
+                self.workspace.builder = Some(builder::Builder::new(level, self.workspace.player));
+                None
+            }
             Project::DropLab { scene, style } => {
                 self.scene = scene;
                 self.browser.style = style;
@@ -281,9 +310,12 @@ impl DropLab {
                     self.browser.open = false;
                 }
                 if ui
-                    .selectable_label(self.workspace.signal.is_none(), "Drop Lab")
+                    .selectable_label(
+                        self.workspace.signal.is_none() && self.workspace.builder.is_none(),
+                        "Drop Lab",
+                    )
                     .clicked()
-                    && self.workspace.signal.is_some()
+                    && (self.workspace.signal.is_some() || self.workspace.builder.is_some())
                 {
                     self.workspace.pending = Some(Project::board());
                     self.workspace.open = true;
@@ -322,7 +354,15 @@ impl DropLab {
                     });
                     return;
                 }
-                ui.heading("New from template");
+                ui.heading("New project");
+                ui.horizontal(|ui| {
+                    if ui.button("Blank 2D").clicked() {
+                        self.workspace.pending = Some(Project::blank());
+                    }
+                    if ui.button("Copper Crossing").clicked() {
+                        self.workspace.pending = Some(Project::copper());
+                    }
+                });
                 ui.horizontal(|ui| {
                     if ui.button("Drop Lab").clicked() {
                         self.workspace.pending = Some(Project::board());
@@ -543,4 +583,46 @@ fn reject_unsafe_tile_filename() {
         map.textures[2] = "../other.png".into();
     }
     assert!(p.validate().is_err());
+}
+
+#[test]
+fn editable_blank_and_copper_roundtrip() {
+    let mut app = DropLab::with_audio(None);
+    for project in [Project::blank(), Project::copper()] {
+        let json = serde_json::to_vec(&project).unwrap();
+        app.switch_project(serde_json::from_slice(&json).unwrap());
+        assert_eq!(app.snapshot(), project);
+        assert!(app.workspace.signal.is_none());
+        assert!(app.workspace.builder.is_some());
+    }
+    app.switch_project(Project::board());
+    assert!(app.workspace.builder.is_none());
+}
+
+#[test]
+fn builder_export_checks_and_copies_sprites() {
+    let dir = std::env::temp_dir().join(format!(
+        "vay-blank-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let exe = dir.join("binary");
+    fs::write(&exe, b"test").unwrap();
+    Project::blank().save(&dir, "draft").unwrap();
+    assert!(Project::blank()
+        .export(&dir, "draft-game", &dir, &exe)
+        .is_err());
+    let mut data = serde_json::to_value(Project::copper()).unwrap();
+    data["level"]["nodes"][0]["sprite"] = "robot.png".into();
+    let game: Project = serde_json::from_value(data).unwrap();
+    assert!(game.export(&dir, "bundle", &dir, &exe).is_err());
+    fs::write(dir.join("robot.png"), art::LOGO).unwrap();
+    let out = game.export(&dir, "bundle", &dir, &exe).unwrap();
+    assert_eq!(fs::read(out.join("sprites/robot.png")).unwrap(), art::LOGO);
+    assert_eq!(Project::read(&out.join("game.json")).unwrap(), game);
+    fs::remove_dir_all(dir).unwrap();
 }

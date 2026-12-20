@@ -1,8 +1,28 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.8
+# VAY Engine 0.9
 
-A private Rust engine for 2D experiments at VAY Studios. Start in **Drop Lab** to edit a physics board or choose **Signal Run** to build a timed collection game.
+A private Rust engine for 2D games at VAY Studios. Start with **Blank 2D scene** or open **Copper Crossing** to inspect a complete platformer. **Drop Lab** and **Signal Run** retain their dedicated editors.
+
+## Make a game from a blank scene
+
+1. Add a **Player**, **Pickup** and **Exit** in the left panel. Drag them to separate locations. Hold Shift while dragging to snap to quarter units. Select an object to change its name, size, position or color.
+2. Click **Scene settings and HUD**. Gravity at zero gives top-down controls. For a platformer, add a wide **Block** under the player and raise gravity. Use **Hazard** for dangers and **Art** for scenery. Set width above 16 to scroll horizontally. **View** pans the editor. **Follow player** tracks the player in play mode.
+3. Add HUD text. Use `{score}`, `{total}` and `{time}` to insert live values. The X and Y sliders position the text relative to the viewport. Labels stay on screen when the camera moves.
+4. Click **Play**. Move with WASD or the arrow keys. Space jumps in platform mode. Collect every pickup and enter the exit. Without an exit, the scene remains a sandbox. **Stop** restores the authored level. Press R to retry.
+5. Save a snapshot at any stage. Play and export require one player inside the level and clear of solid blocks. Copy the full exported folder.
+
+### Object relationships
+
+- The **Parent** menu preserves world position. X and Y then edit offsets from the parent. Children inherit translation only. Deleting a parent detaches its children in place. The player stays at the root.
+- Four named layers control player interactions with objects. The player and target must each accept the other's layer. Uncheck the hazard layer on the player to walk through hazards. Blocks attached to the player do not block its own movement.
+- F1 applies a local PNG to the selected object using the first frame of a strip. F2 stores an independent object prefab without its parent or children. The F3 animation tool remains specific to Drop Lab.
+- The builder supports up to 256 objects, 16 text labels and 64 undo entries. It uses axis-aligned boxes and built-in roles. It does not run Signal Run Lua callbacks.
+
+### Copper Crossing
+
+Collect five copper rings and reach the violet gate. Jump before each red barrier. The visor follows the player as a child object. Open **Scene settings and HUD** to inspect the counter, timer and follow camera. The game and blank projects use the same editor and player.
+
 
 ## Projects and export
 
@@ -55,31 +75,7 @@ In **Edit level**, open **Tile textures** and refresh after adding PNGs under `s
 
 **Light** controls the pilot lamp. **Glows** controls up to 12 additional lights in object order. Moving patrols emit red light and beacons emit amber until collected. Walls block all these lights. Set either radius to zero to disable that group.
 
-### Editor workspace
-
-Open a project and choose **Edit pegs** or **Edit level**. Drag the panel boundaries to resize the scene list, viewport and inspector. Select an object on the left to inspect its name, transform and type-specific components on the right. Signal Run validates role changes immediately and keeps the pilot role fixed. Drop Lab requires **Apply** for inspector changes.
-
-The bottom shelf is available in both editors. Click a tab again to collapse it.
-
-| Default key | Panel | Use |
-| --- | --- | --- |
-| F1 | Assets | Drop local PNG files onto the open editor. Assign thumbnails to the ball, peg or terrain. Existing files are never overwritten. |
-| F2 | Prefabs | Select a peg or non-pilot actor, enter a unique name and save. Click a saved prefab to place an independent copy in a free position. Undo removes the placement. |
-| F3 | Animator | Capture the current sprite timeline and speed for each Drop Lab state. |
-| F4 | Performance | View the last 120 frame intervals, average FPS, CPU time when available, object count and particles. The graph requests continuous redraws. It measures editor frames, including idle gaps. |
-| F5 | Keys | Assign F1 through F8 to the five panels. Reusing a key swaps assignments. Click **Save keys** to persist the layout shortcuts. |
-
-Prefab definitions live in `prefabs/` and bindings in `vay-editor.local.json` in the working directory. Both stay local. Snapshots include placed objects, independently of the prefab file. The editor does not propagate subsequent changes to copies. Keep a working directory per project if you want separate asset libraries.
-
-### Drop Lab animation states
-
-1. Open **Animator** and **Edit timeline**. Choose an animated strip, set its in and out frames, playback speed and ping-pong mode.
-2. Capture the timeline into **Idle**, **Falling** or **Scoring**. Each state uses the existing sprite assignments. For visible idle and scoring effects, assign an animated strip to pegs.
-3. Close the sprite browser. A drop triggers Falling. A score takes priority for 0.45 seconds, then playback returns to Falling if a ball remains, or Idle otherwise. Each transition restarts the captured range. Empty states use the default timeline.
-
-Animation settings travel with scenes, snapshots and exported players. The shelf and key bindings are editor-only.
-
-## Signal Run gameplay rules
+### Signal Run gameplay rules
 
 Choose **Lua rules → Example → Apply & restart**, then close the rules window and move the pilot. Each collected beacon awards a larger bonus. A restart clears callback state. Reopened snapshots keep code inactive until you apply it. The standalone player automatically runs the saved rules. Only run trusted projects and bundles.
 
@@ -92,7 +88,7 @@ The script returns a function of `event, t, dt, x, y, left`. It receives elapsed
 
 The environment provides math and Lua language constructs. Source is limited to 16 KiB. The runtime has a 1 MiB Lua memory limit and a 25,000-instruction budget per call. Invalid drafts leave previously applied rules intact. Runtime failures disable the callback and restore default controls. Only applied source is saved and exported. This API is specific to Signal Run.
 
-### Drop Lab effects and scripting
+## Drop Lab effects and scripting
 
 - **Finish particles** controls burst count, speed, lifetime, gravity, arc, size and color. Preview emits a burst near the center finish lane. At most 4,096 particles are alive at once.
 - **Audio mixer** sets master, drop and score volume. Test buttons play the individual channels when an audio device is available and sound is enabled.
@@ -158,7 +154,7 @@ The browser reads the first 32 PNG files in filename order. Each image can conta
 
 ## Test builds
 
-Private main-branch CI keeps two Windows artifacts for seven days. Extract **VAY-Engine-Windows-Debug** for the editor or **SignalRun-Windows-Debug** for the game. Both use debug builds.
+Private main-branch CI keeps three Windows debug builds for seven days. Extract **VAY-Engine-Windows-Debug** for the editor, **CopperCrossing-Windows-Debug** for the platformer or **SignalRun-Windows-Debug** for the collection game.
 
 For an optimized player, start the editor with `cargo run --release --locked` and choose **Export player**. The player uses a copy of the same binary. This is a local desktop export, with no installer, signing or cross-compilation. The older PowerShell script packages the editor only.
 

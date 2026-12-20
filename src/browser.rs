@@ -438,6 +438,9 @@ fn timeline_bounds_and_pingpong() {
 }
 
 impl Browser {
+    pub fn png_names(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().skip(3).map(|(name, _)| name.as_str())
+    }
     pub fn terrain(&self, key: &str) -> Option<&Strip> {
         self.items
             .iter()

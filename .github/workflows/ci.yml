@@ -46,3 +46,19 @@ jobs:
           path: dist/SignalRun/
           if-no-files-found: error
           retention-days: 7
+      - name: Export and verify Copper Crossing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./target/debug/vay-engine.exe --export-copper dist
+          if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
+          ./dist/CopperCrossing/vay-player.exe --check-game
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid player bundle' }
+      - name: Save private platformer build
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CopperCrossing-Windows-Debug
+          path: dist/CopperCrossing/
+          if-no-files-found: error
+          retention-days: 7

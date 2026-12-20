@@ -78,6 +78,33 @@ impl DropLab {
                             }
                         }
                     });
+                    ui.add_space(10.);
+                    ui.horizontal(|ui| {
+                        for (label, blank) in [
+                            ("+   Blank 2D scene", true),
+                            ("Copper Crossing   /   Platformer", false),
+                        ] {
+                            if ui
+                                .add_sized(
+                                    [w, 50.],
+                                    egui::Button::new(
+                                        egui::RichText::new(label).size(17.).color(if blank {
+                                            MINT
+                                        } else {
+                                            GOLD
+                                        }),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                choice = Some(if blank {
+                                    project::Project::blank()
+                                } else {
+                                    project::Project::copper()
+                                });
+                            }
+                        }
+                    });
                     ui.add_space(20.);
                     ui.horizontal(|ui| {
                         ui.heading("Saved projects");

@@ -44,12 +44,14 @@ impl Bindings {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", content = "data")]
 pub enum Prefab {
+    Node(builder::Node),
     Peg(Peg),
     Actor(signal::Actor),
 }
 impl Prefab {
     fn label(&self) -> String {
         match self {
+            Self::Node(_) => "2D".into(),
             Self::Peg(_) => "Peg".into(),
             Self::Actor(a) => format!("{:?}", a.behavior),
         }
@@ -219,12 +221,22 @@ impl Studio {
 }
 impl DropLab {
     fn current_prefab(&self) -> Option<Prefab> {
+        if let Some(b) = &self.workspace.builder {
+            return b.prefab().map(Prefab::Node);
+        }
         if let Some(run) = &self.workspace.signal {
             return run.prefab().map(Prefab::Actor);
         }
         self.editor.prefab().map(Prefab::Peg)
     }
     fn instantiate(&mut self, p: Prefab) -> Result<(), String> {
+        if let Some(b) = &mut self.workspace.builder {
+            return if let Prefab::Node(node) = p {
+                b.place(node)
+            } else {
+                Err("Choose a 2D prefab".into())
+            };
+        }
         match (p, &mut self.workspace.signal) {
             (Prefab::Actor(a), Some(run)) => run.spawn_prefab(a),
             (Prefab::Peg(mut p), None) => {
@@ -268,12 +280,14 @@ impl DropLab {
             if ui.button("Refresh").clicked() {
                 self.studio.refresh();
             }
-            ui.small("Select a peg or a non-pilot actor in edit mode.");
+            ui.small("Select an object in edit mode.");
         });
         let mut insert = None;
         ui.horizontal_wrapped(|ui| {
             for (name, p) in &self.studio.items {
-                if matches!(p, Prefab::Actor(_)) != self.workspace.signal.is_some() {
+                if matches!(p, Prefab::Node(_)) != self.workspace.builder.is_some()
+                    || matches!(p, Prefab::Actor(_)) != self.workspace.signal.is_some()
+                {
                     continue;
                 }
                 if ui.button(format!("+  {name}  ·  {}", p.label())).clicked() {
@@ -321,6 +335,9 @@ impl DropLab {
             self.studio.message = results.join("   /   ");
             self.studio.tab = Some(0);
             self.browser.refresh(ctx, Path::new("sprites"));
+            if let Some(b) = &mut self.workspace.builder {
+                b.textures.refresh(ctx, Path::new("sprites"));
+            }
             if let Some(run) = &mut self.workspace.signal {
                 run.textures.refresh(ctx, Path::new("sprites"));
             }
@@ -355,7 +372,9 @@ impl DropLab {
                         .show(ui, |ui| {
                             match tab {
                                 0 => {
-                                    if let Some(run) = &mut self.workspace.signal {
+                                    if let Some(b) = &mut self.workspace.builder {
+                                        b.shelf(ui);
+                                    } else if let Some(run) = &mut self.workspace.signal {
                                         run.textures.shelf(ui, Some(&mut run.map.textures))
                                     } else {
                                         self.browser.shelf(ui, None)
@@ -363,7 +382,9 @@ impl DropLab {
                                 }
                                 1 => self.prefabs(ui),
                                 2 => {
-                                    if self.workspace.signal.is_none() {
+                                    if self.workspace.signal.is_none()
+                                        && self.workspace.builder.is_none()
+                                    {
                                         self.browser.animator_panel(ui)
                                     } else {
                                         ui.label("Animation states control Drop Lab sprites.");
@@ -379,6 +400,11 @@ impl DropLab {
                                             self.scene.pegs.len() + self.sim.active(),
                                             self.sim.sparks.len(),
                                         ));
+                                    let (count, sparks) = self
+                                        .workspace
+                                        .builder
+                                        .as_ref()
+                                        .map_or((count, sparks), |b| (b.level.nodes.len(), 0));
                                     self.studio.performance(ui, count, sparks);
                                 }
                                 _ => self.studio.preferences(ui),
