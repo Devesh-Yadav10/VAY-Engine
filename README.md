@@ -1,6 +1,6 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.7
+# VAY Engine 0.8
 
 A private Rust engine for 2D experiments at VAY Studios. Start in **Drop Lab** to edit a physics board or choose **Signal Run** to build a timed collection game.
 
@@ -12,6 +12,30 @@ At launch, choose a template or filter saved projects by name. The most recently
 - **Export player** creates `dist/<name>/` for the current operating system. Copy the entire directory, including `game.json` and any sprites. Keep the name `vay-player.exe` on Windows or `vay-player` on Linux. The player reads its data beside the executable and hides authoring controls.
 - Both commands capture the level design. Scores, active balls and game progress reset at launch. Snapshots reference local sprite files by name. Export copies the selected PNGs, and fails if they are missing or invalid.
 - The editor resolves paths relative to its working directory. Start it in a writable folder. The Drop Lab sidebar's **Save scene** is a separate quick save that overwrites `scene.local.json`.
+
+## Editor workspace
+
+Open a project and choose **Edit pegs** or **Edit level**. Drag the panel boundaries to resize the scene list, viewport and inspector. Select an object on the left to inspect its name, transform and type-specific components on the right. Signal Run validates role changes immediately and keeps the pilot role fixed. Drop Lab requires **Apply** for inspector changes.
+
+The bottom shelf is available in both editors. Click a tab again to collapse it.
+
+| Default key | Panel | Use |
+| --- | --- | --- |
+| F1 | Assets | Drop local PNG files onto the open editor. Assign thumbnails to the ball, peg or terrain. Existing files are never overwritten. |
+| F2 | Prefabs | Select a peg or non-pilot actor, enter a unique name and save. Click a saved prefab to place an independent copy in a free position. Undo removes the placement. |
+| F3 | Animator | Capture the current sprite timeline and speed for each Drop Lab state. |
+| F4 | Performance | View the last 120 frame intervals, average FPS, CPU time when available, object count and particles. The graph requests continuous redraws. It measures editor frames, including idle gaps. |
+| F5 | Keys | Assign F1 through F8 to the five panels. Reusing a key swaps assignments. Click **Save keys** to persist the layout shortcuts. |
+
+Prefab definitions live in `prefabs/` and bindings in `vay-editor.local.json` in the working directory. Both stay local. Snapshots include placed objects, independently of the prefab file. The editor does not propagate subsequent changes to copies. Keep a working directory per project if you want separate asset libraries.
+
+### Drop Lab animation states
+
+1. Open **Animator** and **Edit timeline**. Choose an animated strip, set its in and out frames, playback speed and ping-pong mode.
+2. Capture the timeline into **Idle**, **Falling** or **Scoring**. Each state uses the existing sprite assignments. For visible idle and scoring effects, assign an animated strip to pegs.
+3. Close the sprite browser. A drop triggers Falling. A score takes priority for 0.45 seconds, then playback returns to Falling if a ball remains, or Idle otherwise. Each transition restarts the captured range. Empty states use the default timeline.
+
+Animation settings travel with scenes, snapshots and exported players. The shelf and key bindings are editor-only.
 
 ## Signal Run
 
@@ -31,7 +55,31 @@ In **Edit level**, open **Tile textures** and refresh after adding PNGs under `s
 
 **Light** controls the pilot lamp. **Glows** controls up to 12 additional lights in object order. Moving patrols emit red light and beacons emit amber until collected. Walls block all these lights. Set either radius to zero to disable that group.
 
-### Signal Run gameplay rules
+### Editor workspace
+
+Open a project and choose **Edit pegs** or **Edit level**. Drag the panel boundaries to resize the scene list, viewport and inspector. Select an object on the left to inspect its name, transform and type-specific components on the right. Signal Run validates role changes immediately and keeps the pilot role fixed. Drop Lab requires **Apply** for inspector changes.
+
+The bottom shelf is available in both editors. Click a tab again to collapse it.
+
+| Default key | Panel | Use |
+| --- | --- | --- |
+| F1 | Assets | Drop local PNG files onto the open editor. Assign thumbnails to the ball, peg or terrain. Existing files are never overwritten. |
+| F2 | Prefabs | Select a peg or non-pilot actor, enter a unique name and save. Click a saved prefab to place an independent copy in a free position. Undo removes the placement. |
+| F3 | Animator | Capture the current sprite timeline and speed for each Drop Lab state. |
+| F4 | Performance | View the last 120 frame intervals, average FPS, CPU time when available, object count and particles. The graph requests continuous redraws. It measures editor frames, including idle gaps. |
+| F5 | Keys | Assign F1 through F8 to the five panels. Reusing a key swaps assignments. Click **Save keys** to persist the layout shortcuts. |
+
+Prefab definitions live in `prefabs/` and bindings in `vay-editor.local.json` in the working directory. Both stay local. Snapshots include placed objects, independently of the prefab file. The editor does not propagate subsequent changes to copies. Keep a working directory per project if you want separate asset libraries.
+
+### Drop Lab animation states
+
+1. Open **Animator** and **Edit timeline**. Choose an animated strip, set its in and out frames, playback speed and ping-pong mode.
+2. Capture the timeline into **Idle**, **Falling** or **Scoring**. Each state uses the existing sprite assignments. For visible idle and scoring effects, assign an animated strip to pegs.
+3. Close the sprite browser. A drop triggers Falling. A score takes priority for 0.45 seconds, then playback returns to Falling if a ball remains, or Idle otherwise. Each transition restarts the captured range. Empty states use the default timeline.
+
+Animation settings travel with scenes, snapshots and exported players. The shelf and key bindings are editor-only.
+
+## Signal Run gameplay rules
 
 Choose **Lua rules → Example → Apply & restart**, then close the rules window and move the pilot. Each collected beacon awards a larger bonus. A restart clears callback state. Reopened snapshots keep code inactive until you apply it. The standalone player automatically runs the saved rules. Only run trusted projects and bundles.
 

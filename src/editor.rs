@@ -8,6 +8,9 @@ pub struct Editor {
     message: String,
 }
 impl Editor {
+    pub fn prefab(&self) -> Option<Peg> {
+        self.selection.as_ref().map(|(_, p)| p.clone())
+    }
     pub fn pending(&self, scene: &Scene) -> bool {
         self.selection
             .as_ref()
@@ -38,7 +41,7 @@ impl Editor {
     }
 }
 impl DropLab {
-    fn commit_peg(&mut self, index: Option<usize>, peg: Peg) -> bool {
+    pub(crate) fn commit_peg(&mut self, index: Option<usize>, peg: Peg) -> bool {
         if let Err(e) = self.scene.validate_peg(index, &peg) {
             self.editor.message = e.into();
             return false;
@@ -93,28 +96,6 @@ impl DropLab {
     }
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
         ui.add_space(12.);
-        ui.colored_label(MINT, "SCENE");
-        ui.heading("Drop Lab");
-        let selected = self.editor.selection.as_ref().map(|v| v.0);
-        egui::CollapsingHeader::new(format!("Pegs  ·  {}", self.scene.pegs.len()))
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("pegs")
-                    .max_height(154.)
-                    .show(ui, |ui| {
-                        for (i, p) in self.scene.pegs.iter().enumerate() {
-                            if ui
-                                .selectable_label(selected == Some(i), p.label(i))
-                                .clicked()
-                            {
-                                self.editor.select(&self.scene, i);
-                            }
-                        }
-                    });
-            });
-        ui.weak(format!("Runtime balls  ·  {}", self.sim.active()));
-        ui.separator();
         ui.colored_label(MINT, "INSPECTOR");
         ui.checkbox(&mut self.editor.snap, "Snap to 0.25 units");
         if let Some((i, mut draft)) = self.editor.selection.clone() {
@@ -125,33 +106,7 @@ impl DropLab {
                     self.camera.zoom = 2.;
                 }
             });
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.name)
-                    .hint_text("Object name")
-                    .char_limit(40)
-                    .desired_width(184.),
-            );
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::DragValue::new(&mut draft.position[0])
-                        .speed(0.02)
-                        .prefix("X ")
-                        .range(0.5..=15.5),
-                );
-                ui.add(
-                    egui::DragValue::new(&mut draft.position[1])
-                        .speed(0.02)
-                        .prefix("Y ")
-                        .range(1.25..=7.8),
-                );
-            });
-            ui.add(
-                egui::Slider::new(&mut draft.degrees, -360.0..=360.)
-                    .suffix("°")
-                    .text("Angle"),
-            );
-            ui.add(egui::Slider::new(&mut draft.scale, 0.5..=2.).text("Scale"));
-            ui.small(format!("Collider radius  {:.3}", draft.radius()));
+            crate::components::Inspect::inspect(&mut draft, ui);
             if draft != self.scene.pegs[i] {
                 ui.colored_label(GOLD, "Unapplied changes");
             }
@@ -356,5 +311,32 @@ mod tests {
         p.scale = f32::NAN;
         assert!(!app.commit_peg(None, p));
         assert!(!app.history.can_undo());
+    }
+}
+
+impl DropLab {
+    pub fn hierarchy(&mut self, ui: &mut egui::Ui) {
+        ui.colored_label(MINT, "SCENE");
+
+        let selected = self.editor.selection.as_ref().map(|v| v.0);
+        egui::CollapsingHeader::new(format!("Pegs  ·  {}", self.scene.pegs.len()))
+            .default_open(true)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("pegs")
+                    .max_height(154.)
+                    .show(ui, |ui| {
+                        for (i, p) in self.scene.pegs.iter().enumerate() {
+                            if ui
+                                .selectable_label(selected == Some(i), p.label(i))
+                                .clicked()
+                            {
+                                self.editor.select(&self.scene, i);
+                            }
+                        }
+                    });
+            });
+        ui.weak(format!("Runtime balls  ·  {}", self.sim.active()));
+        ui.separator();
     }
 }

@@ -1,5 +1,6 @@
 mod art;
 mod browser;
+mod components;
 mod editor;
 mod effects;
 mod history;
@@ -8,6 +9,7 @@ mod launcher;
 mod project;
 mod rules;
 mod signal;
+mod studio;
 mod tiles;
 use graphics::Camera;
 const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
@@ -25,6 +27,7 @@ const GOLD: C = C::from_rgb(255, 188, 83);
 const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
+    studio: studio::Studio,
     workspace: project::Workspace,
     editor: editor::Editor,
     browser: browser::Browser,
@@ -42,6 +45,7 @@ struct DropLab {
     paused: bool,
     score: u32,
     shots: u32,
+    score_flash: f32,
     status: String,
 }
 fn points(x: f32) -> u32 {
@@ -57,6 +61,7 @@ impl DropLab {
         let launch = lua.load(SCRIPT).eval().unwrap();
         Self {
             workspace: Default::default(),
+            studio: Default::default(),
             editor: Default::default(),
             browser: browser::Browser::from_board(BOARD),
             art: None,
@@ -73,6 +78,7 @@ impl DropLab {
             paused: false,
             score: 0,
             shots: 0,
+            score_flash: 0.,
             status: String::new(),
         }
     }
@@ -80,6 +86,7 @@ impl DropLab {
         self.sim = Simulation::new(&self.scene);
         self.score = 0;
         self.shots = 0;
+        self.score_flash = 0.;
         self.paused = false;
     }
     fn tone(&self, hz: f32, scoring: bool) {
@@ -165,6 +172,7 @@ impl DropLab {
             "Click to drop a ball. Aim for the gold lane. Space pauses. R resets."
         });
         if self.edit {
+            self.hierarchy(ui);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
@@ -333,10 +341,7 @@ impl DropLab {
             sprite.draw_rotated(
                 &paint,
                 egui::Rect::from_center_size(c, Size::splat(2. * r)),
-                self.browser
-                    .style
-                    .timeline
-                    .at(self.browser.clock.frame(), sprite.frames()),
+                self.browser.frame(sprite.frames()),
                 d.radians,
             );
         });
@@ -366,7 +371,7 @@ impl DropLab {
     }
 }
 impl eframe::App for DropLab {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if !self.workspace.player {
             self.watch.poll(ctx, &mut self.browser.style.curve);
         }
@@ -375,6 +380,7 @@ impl eframe::App for DropLab {
             return;
         }
         self.projects(ctx);
+        self.dock(ctx, frame.info().cpu_usage);
         if let Some(signal) = &mut self.workspace.signal {
             signal.show(ctx, self.workspace.player, self.workspace.open);
             return;
@@ -394,15 +400,19 @@ impl eframe::App for DropLab {
             ctx.request_repaint();
         }
         if !self.workspace.open && !self.paused && !self.edit {
+            self.score_flash = (self.score_flash - ctx.input(|i| i.unstable_dt)).max(0.);
             for x in self.sim.advance(ctx.input(|i| i.unstable_dt)) {
                 let n = points(x);
                 self.score += n;
+                self.score_flash = 0.45;
                 self.tone(490. + n as f32 * 4., true);
             }
-            if self.sim.active() > 0 || !self.sim.sparks.is_empty() {
+            if self.sim.active() > 0 || !self.sim.sparks.is_empty() || self.score_flash > 0. {
                 ctx.request_repaint();
             }
         }
+        self.browser
+            .transition(self.sim.active() > 0, self.score_flash > 0.);
         self.browser
             .tick(ctx, !self.paused && !self.edit, self.sim.active() > 0);
         if self.workspace.player {
@@ -422,15 +432,17 @@ impl eframe::App for DropLab {
         }
         self.browser.window(ctx);
         egui::SidePanel::left("tools")
-            .exact_width(212.)
-            .resizable(false)
+            .default_width(212.)
+            .width_range(200.0..=320.)
+            .resizable(true)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
             });
         if self.edit {
             egui::SidePanel::right("scene")
-                .exact_width(222.)
-                .resizable(false)
+                .default_width(222.)
+                .width_range(205.0..=320.)
+                .resizable(true)
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("inspector")
@@ -487,6 +499,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.workspace.player = true;
                 app.switch_project(p);
             } else {
+                app.studio.init();
                 app.workspace.start = true;
                 app.workspace.refresh();
             }

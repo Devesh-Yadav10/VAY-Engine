@@ -7,6 +7,8 @@ use vay_engine::graphics::{frame_count, AnimationClock, Sprite, Strip};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Style {
     #[serde(default)]
+    pub animator: Animator,
+    #[serde(default)]
     pub timeline: Timeline,
     pub ball: String,
     pub peg: String,
@@ -22,6 +24,7 @@ impl Default for Style {
             ball: "Orbit".into(),
             peg: "Jade".into(),
             fps: 12,
+            animator: Default::default(),
             timeline: Default::default(),
             curve: vec![],
             effects: Default::default(),
@@ -41,11 +44,13 @@ impl Style {
         s.fps = s.fps.clamp(1, 30);
         crate::launch::validate(&s.curve)?;
         s.effects.validate()?;
+        s.animator.validate()?;
         Ok(s)
     }
 }
 #[derive(Default)]
 pub struct Browser {
+    state: usize,
     pub open: bool,
     pub style: Style,
     pub clock: AnimationClock,
@@ -149,12 +154,11 @@ impl Browser {
         self.ensure(ctx);
         let preview = self.open && self.items[self.selected].1.frames() > 1;
         let animated = self.strip(false).frames() > 1 || (active && self.strip(true).frames() > 1);
-        if !self.stopped && ((playing && animated) || preview) {
-            self.clock
-                .advance(ctx.input(|i| i.unstable_dt) as f64, self.style.fps);
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-                1. / self.style.fps as f64,
-            ));
+        let running = !self.stopped || (self.style.animator.enabled && !self.open);
+        if running && ((playing && animated) || preview) {
+            let fps = self.active_clip().map(|c| c.fps).unwrap_or(self.style.fps);
+            self.clock.advance(ctx.input(|i| i.unstable_dt) as f64, fps);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(1. / fps as f64));
         }
     }
     pub fn window(&mut self, ctx: &egui::Context) {
@@ -474,4 +478,180 @@ impl Browser {
             ui.label(&self.notice);
         });
     }
+}
+
+const STATES: [&str; 3] = ["Idle", "Falling", "Scoring"];
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    timeline: Timeline,
+    fps: u8,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Animator {
+    enabled: bool,
+    clips: [Option<Clip>; 3],
+}
+impl Animator {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.clips.iter().flatten().any(|c| {
+            !(1..=30).contains(&c.fps) || c.timeline.first > c.timeline.last || c.timeline.last > 63
+        }) {
+            return Err("Invalid animation clip".into());
+        }
+        Ok(())
+    }
+}
+impl Browser {
+    pub fn transition(&mut self, falling: bool, scoring: bool) {
+        let next = if scoring {
+            2
+        } else if falling {
+            1
+        } else {
+            0
+        };
+        if self.state != next {
+            self.state = next;
+            if self.style.animator.enabled && !self.open {
+                self.clock.seek(0);
+            }
+        }
+    }
+    fn active_clip(&self) -> Option<&Clip> {
+        if self.style.animator.enabled && !self.open {
+            self.style.animator.clips[self.state].as_ref()
+        } else {
+            None
+        }
+    }
+    pub fn frame(&self, frames: usize) -> usize {
+        self.active_clip()
+            .map(|c| &c.timeline)
+            .unwrap_or(&self.style.timeline)
+            .at(self.clock.frame(), frames)
+    }
+    pub fn animator_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.style.animator.enabled, "Automatic states");
+            ui.colored_label(super::MINT, STATES[self.state]);
+            if ui.button("Edit timeline").clicked() {
+                self.open = true;
+            }
+            ui.small("Set the timeline range and FPS, then capture. Close the browser to play.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in STATES.iter().enumerate() {
+                ui.group(|ui| {
+                    ui.strong(*name);
+                    let slot = &mut self.style.animator.clips[i];
+                    if let Some(clip) = slot.as_ref() {
+                        ui.label(format!(
+                            "{}–{}  ·  {} fps{}",
+                            clip.timeline.first + 1,
+                            clip.timeline.last + 1,
+                            clip.fps,
+                            if clip.timeline.reverse { "  ↔" } else { "" }
+                        ));
+                    } else {
+                        ui.weak("Default timeline");
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Capture").clicked() {
+                            *slot = Some(Clip {
+                                timeline: self.style.timeline.clone(),
+                                fps: self.style.fps,
+                            });
+                            self.style.animator.enabled = true;
+                        }
+                        if ui.button("Clear").clicked() {
+                            *slot = None;
+                        }
+                    });
+                });
+            }
+        });
+    }
+    pub fn shelf(&mut self, ui: &mut egui::Ui, mut terrain: Option<&mut [String; 3]>) {
+        self.ensure(ui.ctx());
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Drop PNG files into the editor");
+            if ui.small_button("Refresh").clicked() {
+                self.refresh(ui.ctx(), Path::new("sprites"));
+            }
+            if terrain.is_none() && ui.small_button("Sprite browser").clicked() {
+                self.open = true;
+            }
+        });
+        egui::ScrollArea::horizontal()
+            .id_salt("assets")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (index, (name, sprite)) in self.items.iter().enumerate() {
+                        if terrain.is_some() && index < 3 {
+                            continue;
+                        }
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(46.),
+                                    egui::Sense::hover(),
+                                );
+                                sprite.draw(ui.painter(), rect, 0);
+                                ui.vertical(|ui| {
+                                    ui.label(name);
+                                    ui.horizontal(|ui| {
+                                        if let Some(keys) = terrain.as_deref_mut() {
+                                            for (n, role) in
+                                                ["Floor", "Wall", "Trail"].iter().enumerate()
+                                            {
+                                                if ui.small_button(*role).clicked() {
+                                                    keys[n] = name.clone();
+                                                }
+                                            }
+                                        } else {
+                                            if ui.small_button("Ball").clicked() {
+                                                self.style.ball = name.clone();
+                                            }
+                                            if ui.small_button("Peg").clicked() {
+                                                self.style.peg = name.clone();
+                                            }
+                                        }
+                                    });
+                                });
+                            });
+                        });
+                    }
+                });
+            });
+        if !self.notice.is_empty() {
+            ui.colored_label(super::GOLD, &self.notice);
+        }
+    }
+}
+
+#[test]
+fn animation_transitions_and_snapshot() {
+    let mut b = Browser::default();
+    b.style.animator.enabled = true;
+    for i in 0..3 {
+        b.style.animator.clips[i] = Some(Clip {
+            fps: 8,
+            timeline: Timeline {
+                first: i as u8,
+                last: i as u8,
+                reverse: false,
+            },
+        });
+    }
+    assert_eq!(b.frame(12), 0);
+    b.transition(true, false);
+    assert_eq!(b.frame(12), 1);
+    b.transition(true, true);
+    assert_eq!(b.frame(12), 2);
+    b.transition(false, false);
+    assert_eq!(b.frame(12), 0);
+    let data = serde_json::json!({"style":&b.style});
+    assert_eq!(Style::load(&data.to_string()).unwrap(), b.style);
+    b.style.animator.clips[0].as_mut().unwrap().fps = 0;
+    assert!(b.style.animator.validate().is_err());
 }

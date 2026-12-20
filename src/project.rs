@@ -52,6 +52,7 @@ impl Project {
                 Scene::parse(&serde_json::to_string(scene).map_err(err)?)?;
                 launch::validate(&style.curve)?;
                 style.effects.validate()?;
+                style.animator.validate()?;
                 if !(1..=30).contains(&style.fps) {
                     return Err("Invalid animation speed".into());
                 }
@@ -165,7 +166,7 @@ fn builtin(name: &str) -> bool {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn valid_name(s: &str) -> Result<(), String> {
+pub(crate) fn valid_name(s: &str) -> Result<(), String> {
     let upper = s.to_ascii_uppercase();
     if s.is_empty()
         || s.len() > 48

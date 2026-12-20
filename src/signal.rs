@@ -222,7 +222,7 @@ impl Signal {
             .push((self.actors.clone(), std::mem::replace(&mut self.map, map)));
         self.feedback.clear();
     }
-    fn panel(&mut self, ui: &mut egui::Ui) {
+    fn hierarchy(&mut self, ui: &mut egui::Ui) {
         ui.colored_label(MINT, "TERRAIN");
         ui.horizontal_wrapped(|ui| {
             for (brush, label) in [
@@ -298,25 +298,15 @@ impl Signal {
                 }
             });
         ui.separator();
+    }
+    fn panel(&mut self, ui: &mut egui::Ui) {
+        ui.colored_label(MINT, "INSPECTOR");
         let i = self.selected;
         let mut a = self.actors[i].clone();
-        ui.strong(format!("{:?}", a.behavior));
+        crate::components::Inspect::inspect(&mut a, ui);
         if self.brush.is_none() {
             ui.small("Click empty space to move.");
         }
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::DragValue::new(&mut a.position[0])
-                    .prefix("X ")
-                    .speed(0.02),
-            );
-            ui.add(
-                egui::DragValue::new(&mut a.position[1])
-                    .prefix("Y ")
-                    .speed(0.02),
-            );
-        });
-        ui.add(egui::Slider::new(&mut a.radius, 0.12..=0.75).text("Radius"));
         if a != self.actors[i] {
             let mut next = self.actors.clone();
             next[i] = a;
@@ -382,8 +372,15 @@ impl Signal {
             });
         });
         if self.edit {
+            egui::SidePanel::left("signal hierarchy")
+                .default_width(215.)
+                .width_range(200.0..=320.)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.hierarchy(ui));
+                });
             egui::SidePanel::right("actors")
-                .exact_width(214.)
+                .default_width(214.)
+                .width_range(200.0..=320.)
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| self.panel(ui));
                 });
@@ -629,5 +626,39 @@ mod terrain_tests {
             run.step(Vec2::X, 0.1);
         }
         assert!(run.live[0].position[0] < 1.75);
+    }
+}
+
+impl Signal {
+    pub fn prefab(&self) -> Option<Actor> {
+        let a = self.actors.get(self.selected)?;
+        (self.edit && a.behavior != Role::Pilot).then(|| a.clone())
+    }
+    pub fn spawn_prefab(&mut self, mut actor: Actor) -> Result<(), String> {
+        if actor.behavior == Role::Pilot {
+            return Err("Only one pilot is allowed".into());
+        }
+        if self.actors.len() >= 128 {
+            return Err("Maximum 128 actors".into());
+        }
+        if !actor.valid(SIZE) || !(0.12..=0.75).contains(&actor.radius) {
+            return Err("Invalid actor prefab".into());
+        }
+        let mut next = self.actors.clone();
+        let i = next.len();
+        for n in 0..(31 * 17) {
+            actor.position = [0.5 + (n % 31) as f32 * 0.5, 0.5 + (n / 31) as f32 * 0.5];
+            if actor.valid(SIZE)
+                && !self.actors.iter().any(|a| a.touches(&actor))
+                && self.map.validate(std::slice::from_ref(&actor)).is_ok()
+            {
+                next.push(actor);
+                self.change(next, i);
+                self.edit = true;
+                self.brush = None;
+                return Ok(());
+            }
+        }
+        Err("No free position for this actor".into())
     }
 }
