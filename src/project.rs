@@ -17,6 +17,8 @@ pub enum Project {
     SignalRun {
         objects: Vec<Actor>,
         #[serde(default)]
+        rules: String,
+        #[serde(default)]
         map: tiles::Map,
     },
 }
@@ -24,10 +26,11 @@ impl Project {
     pub fn sample() -> Self {
         Self::SignalRun {
             objects: signal::template(),
+            rules: String::new(),
             map: tiles::Map::sample(),
         }
     }
-    fn board() -> Self {
+    pub fn board() -> Self {
         Self::DropLab {
             scene: Scene::parse(BOARD).unwrap(),
             style: browser::Style::load(BOARD).unwrap(),
@@ -35,7 +38,14 @@ impl Project {
     }
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::SignalRun { objects, map } => {
+            Self::SignalRun {
+                objects,
+                map,
+                rules,
+            } => {
+                if rules.len() > 16384 {
+                    return Err("Rules exceed 16 KiB".into());
+                }
                 signal::validate(objects).and_then(|_| map.validate(objects))
             }
             Self::DropLab { scene, style } => {
@@ -112,8 +122,14 @@ impl Project {
         })?;
         let build = || -> Result<(), String> {
             self.write(&out.join("game.json"))?;
-            if let Self::DropLab { style, .. } = self {
-                for key in [&style.ball, &style.peg] {
+            {
+                let names: Vec<&String> = match self {
+                    Self::DropLab { style, .. } => vec![&style.ball, &style.peg],
+                    Self::SignalRun { map, .. } => {
+                        map.textures.iter().filter(|n| !n.is_empty()).collect()
+                    }
+                };
+                for key in names {
                     if builtin(key) {
                         continue;
                     }
@@ -173,12 +189,14 @@ pub struct Workspace {
     pub signal: Option<Signal>,
     pub open: bool,
     name: String,
-    message: String,
+    pub message: String,
     pending: Option<Project>,
-    entries: Vec<PathBuf>,
+    pub entries: Vec<PathBuf>,
+    pub start: bool,
+    pub filter: String,
 }
 impl Workspace {
-    fn refresh(&mut self) {
+    pub fn refresh(&mut self) {
         self.entries.clear();
         match fs::read_dir("projects") {
             Ok(iter) => {
@@ -192,7 +210,9 @@ impl Workspace {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => self.message = err(e),
             _ => {}
         }
-        self.entries.sort();
+        self.entries.sort_by_cached_key(|p| {
+            std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok())
+        });
     }
 }
 impl DropLab {
@@ -200,6 +220,7 @@ impl DropLab {
         if let Some(run) = &self.workspace.signal {
             Project::SignalRun {
                 objects: run.actors.clone(),
+                rules: run.rules.saved.clone(),
                 map: run.map.clone(),
             }
         } else {
@@ -210,6 +231,7 @@ impl DropLab {
         }
     }
     pub fn switch_project(&mut self, p: Project) {
+        self.workspace.start = false;
         self.watch = Default::default();
         self.editor.clear();
         self.history = Default::default();
@@ -224,9 +246,14 @@ impl DropLab {
                 self.browser.style = style;
                 None
             }
-            Project::SignalRun { objects, map } => {
+            Project::SignalRun {
+                objects,
+                map,
+                rules,
+            } => {
                 let mut s = Signal::new(objects);
                 s.map = map;
+                s.rules.load(rules, self.workspace.player);
                 Some(s)
             }
         };
@@ -469,4 +496,50 @@ mod compatibility {
         restored.validate().unwrap();
         assert_eq!(p, restored);
     }
+}
+
+#[test]
+fn export_signal_assets_and_script() {
+    let dir = std::env::temp_dir().join(format!(
+        "vay-terrain-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("tile.png"), art::LOGO).unwrap();
+    let mut p = Project::sample();
+    if let Project::SignalRun { map, rules, .. } = &mut p {
+        map.textures[1] = "tile.png".into();
+        *rules = crate::rules::EXAMPLE.into();
+    }
+    let out = p
+        .export(&dir, "custom", &dir, &std::env::current_exe().unwrap())
+        .unwrap();
+    assert_eq!(fs::read(out.join("sprites/tile.png")).unwrap(), art::LOGO);
+    let game = Project::read(&out.join("game.json")).unwrap();
+    assert_eq!(game, p);
+    for player in [false, true] {
+        let mut app = DropLab::with_audio(None);
+        app.workspace.player = player;
+        app.switch_project(game.clone());
+        let mut run = app.workspace.signal.take().unwrap();
+        run.rules.event("collect", 0., DT, Vec2::ZERO, 1);
+        assert_eq!(run.rules.score, if player { 25 } else { 0 });
+        let ctx = egui::Context::default();
+        run.textures.refresh(&ctx, &out.join("sprites"));
+        let frame = ctx.run(Default::default(), |ctx| run.show(ctx, player, false));
+        assert!(!frame.shapes.is_empty());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn reject_unsafe_tile_filename() {
+    let mut p = Project::sample();
+    if let Project::SignalRun { map, .. } = &mut p {
+        map.textures[2] = "../other.png".into();
+    }
+    assert!(p.validate().is_err());
 }

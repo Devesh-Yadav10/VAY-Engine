@@ -1,12 +1,12 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.6
+# VAY Engine 0.7
 
 A private Rust engine for 2D experiments at VAY Studios. Start in **Drop Lab** to edit a physics board or choose **Signal Run** to build a timed collection game.
 
 ## Projects and export
 
-Open **Projects & export** in the toolbar. Select a template or reopen a saved snapshot. Confirming **Replace** discards the current workspace, including unsaved edits. Save first to keep your changes.
+At launch, choose a template or filter saved projects by name. The most recently modified snapshots appear first. During editing, open **Projects & export** in the toolbar. Select a template or reopen a saved snapshot. Confirming **Replace** discards the current workspace, including unsaved edits. Save first to keep your changes.
 
 - **Save snapshot** writes a named JSON file under `projects/`. Names accept 1–48 ASCII letters, digits, hyphens and underscores. Use a new name for each revision. Existing files are preserved.
 - **Export player** creates `dist/<name>/` for the current operating system. Copy the entire directory, including `game.json` and any sprites. Keep the name `vay-player.exe` on Windows or `vay-player` on Linux. The player reads its data beside the executable and hides authoring controls.
@@ -24,6 +24,25 @@ Choose **Edit level** to freeze play. Select an object on the board or in the sc
 In **Edit level**, pick **Wall**, **Trail** or **Erase** and click or drag over the 16 × 9 grid. Undo restores one tile per step. Walls block the pilot and cast shadows from the moving pilot light. Trails mark the floor without blocking movement. Adjust **Light** to set its radius in board units or use zero to turn it off. The editor rejects walls on object starts and patrol paths. A custom layout can still isolate a beacon.
 
 **Select** returns to object editing. The scene list groups objects by role. Choosing an object also switches back to Select. Older project files without a map open with an empty floor.
+
+### Tile textures and lighting
+
+In **Edit level**, open **Tile textures** and refresh after adding PNGs under `sprites/`. Choose separate artwork for floors, walls and trails. The editor uses the first frame of each strip. Missing files use the standard appearance in the editor and block export until fixed. The player bundle includes the PNGs you selected.
+
+**Light** controls the pilot lamp. **Glows** controls up to 12 additional lights in object order. Moving patrols emit red light and beacons emit amber until collected. Walls block all these lights. Set either radius to zero to disable that group.
+
+### Signal Run gameplay rules
+
+Choose **Lua rules → Example → Apply & restart**, then close the rules window and move the pilot. Each collected beacon awards a larger bonus. A restart clears callback state. Reopened snapshots keep code inactive until you apply it. The standalone player automatically runs the saved rules. Only run trusted projects and bundles.
+
+The script returns a function of `event, t, dt, x, y, left`. It receives elapsed seconds, step duration, pilot coordinates and the number of remaining beacons. It can keep state in local variables. Return nil to use the defaults.
+
+| Event | Optional result |
+| --- | --- |
+| update | A table with speed (0–10 board units per second) and patrol (0–2 times normal speed). Defaults are 4.5 and 1. |
+| start, collect, win, loss | A table with points (0–10,000 per event). |
+
+The environment provides math and Lua language constructs. Source is limited to 16 KiB. The runtime has a 1 MiB Lua memory limit and a 25,000-instruction budget per call. Invalid drafts leave previously applied rules intact. Runtime failures disable the callback and restore default controls. Only applied source is saved and exported. This API is specific to Signal Run.
 
 ### Drop Lab effects and scripting
 
@@ -74,6 +93,10 @@ Choose **Edit pegs** to open the scene panel on the right. Expand **Pegs** to se
 4. Choose **Play** and drop a ball. Scale changes both the sprite and its circular physics collider. Rotation changes the sprite only. Use an asymmetric sprite to see the angle clearly.
 
 Old coordinate pairs still load. New saves use objects with position, degrees, scale and name. The Rust field `Scene.pegs` now holds `Vec<Peg>`. Construct a default peg with `Peg::new(position)`. Keep a copy of older saves if you plan to use an older editor.
+
+## Animation timeline
+
+In **Browse sprites**, select an animated strip. Click a frame to pause and inspect it. Drag **In** and **Out** to trim the range, toggle **Ping-pong** to reverse at each end, or use **Full** to clear the trim. The ball and peg share the same playback range, clamped to their individual strip lengths. The range and playback mode are included in snapshots and exports.
 
 ## Sprite browser
 

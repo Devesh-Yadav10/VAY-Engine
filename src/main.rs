@@ -4,7 +4,9 @@ mod editor;
 mod effects;
 mod history;
 mod launch;
+mod launcher;
 mod project;
+mod rules;
 mod signal;
 mod tiles;
 use graphics::Camera;
@@ -331,7 +333,10 @@ impl DropLab {
             sprite.draw_rotated(
                 &paint,
                 egui::Rect::from_center_size(c, Size::splat(2. * r)),
-                self.browser.clock.frame(),
+                self.browser
+                    .style
+                    .timeline
+                    .at(self.browser.clock.frame(), sprite.frames()),
                 d.radians,
             );
         });
@@ -364,6 +369,10 @@ impl eframe::App for DropLab {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if !self.workspace.player {
             self.watch.poll(ctx, &mut self.browser.style.curve);
+        }
+        if self.workspace.start {
+            self.launcher(ctx);
+            return;
         }
         self.projects(ctx);
         if let Some(signal) = &mut self.workspace.signal {
@@ -475,8 +484,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             let mut app = DropLab::new();
             if let Some(p) = game {
-                app.switch_project(p);
                 app.workspace.player = true;
+                app.switch_project(p);
+            } else {
+                app.workspace.start = true;
+                app.workspace.refresh();
             }
             Ok(Box::new(app))
         }),

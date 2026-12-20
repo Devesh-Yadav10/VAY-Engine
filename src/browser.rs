@@ -6,6 +6,8 @@ use vay_engine::graphics::{frame_count, AnimationClock, Sprite, Strip};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Style {
+    #[serde(default)]
+    pub timeline: Timeline,
     pub ball: String,
     pub peg: String,
     pub fps: u8,
@@ -20,6 +22,7 @@ impl Default for Style {
             ball: "Orbit".into(),
             peg: "Jade".into(),
             fps: 12,
+            timeline: Default::default(),
             curve: vec![],
             effects: Default::default(),
         }
@@ -175,12 +178,14 @@ impl Browser {
                     .show(ui, |ui| {
                         for (i, (name, s)) in self.items.iter().enumerate() {
                             ui.horizontal(|ui| {
-                                let (r, _) = ui.allocate_exact_size(
+                                let (r, thumbnail) = ui.allocate_exact_size(
                                     egui::Vec2::splat(30.),
                                     egui::Sense::click(),
                                 );
                                 s.draw(ui.painter(), r, 0);
-                                if ui.selectable_label(i == self.selected, name).clicked() {
+                                if ui.selectable_label(i == self.selected, name).clicked()
+                                    || thumbnail.clicked()
+                                {
                                     self.selected = i;
                                     self.clock.seek(0);
                                 }
@@ -193,7 +198,11 @@ impl Browser {
                 ui.horizontal(|ui| {
                     let (r, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(94.), egui::Sense::click());
-                    s.draw(ui.painter(), r, self.clock.frame());
+                    s.draw(
+                        ui.painter(),
+                        r,
+                        self.style.timeline.at(self.clock.frame(), s.frames()),
+                    );
                     ui.vertical(|ui| {
                         ui.strong(name);
                         if ui.button("Use for balls").clicked() {
@@ -204,6 +213,88 @@ impl Browser {
                         }
                     });
                 });
+                if s.frames() > 1 {
+                    ui.separator();
+                    ui.strong("Timeline");
+                    let timeline = &mut self.style.timeline;
+                    let mut start = (timeline.first as usize + 1).min(s.frames());
+                    let mut end = (timeline.last as usize + 1).clamp(start, s.frames());
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut start)
+                                    .range(1..=end)
+                                    .prefix("In "),
+                            )
+                            .changed()
+                        {
+                            timeline.first = (start - 1) as u8;
+                            self.clock.seek(0);
+                        }
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut end)
+                                    .range(start..=s.frames())
+                                    .prefix("Out "),
+                            )
+                            .changed()
+                        {
+                            timeline.last = (end - 1) as u8;
+                            self.clock.seek(0);
+                        }
+                        ui.checkbox(&mut timeline.reverse, "Ping-pong");
+                        if ui.button("Full").clicked() {
+                            *timeline = Timeline::default();
+                            self.clock.seek(0);
+                        }
+                    });
+                    egui::ScrollArea::horizontal()
+                        .id_salt("timeline")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for n in 0..s.frames() {
+                                    let (r, click) = ui.allocate_exact_size(
+                                        egui::vec2(34., 48.),
+                                        egui::Sense::click(),
+                                    );
+                                    let active = n == timeline.at(self.clock.frame(), s.frames());
+                                    let inside = (start..=end).contains(&(n + 1));
+                                    ui.painter().rect_filled(
+                                        r,
+                                        3.,
+                                        if active {
+                                            super::MINT.gamma_multiply(0.45)
+                                        } else {
+                                            super::INK
+                                        },
+                                    );
+                                    s.draw(
+                                        ui.painter(),
+                                        egui::Rect::from_min_size(
+                                            r.min + egui::vec2(3., 3.),
+                                            egui::Vec2::splat(28.),
+                                        ),
+                                        n,
+                                    );
+                                    ui.painter().text(
+                                        r.center_bottom(),
+                                        egui::Align2::CENTER_BOTTOM,
+                                        (n + 1).to_string(),
+                                        egui::FontId::monospace(11.),
+                                        if inside {
+                                            super::MINT
+                                        } else {
+                                            egui::Color32::GRAY
+                                        },
+                                    );
+                                    if inside && click.clicked() {
+                                        self.stopped = true;
+                                        self.clock.seek(n + 1 - start);
+                                    }
+                                }
+                            });
+                        });
+                }
                 ui.add(egui::Slider::new(&mut self.style.fps, 1..=30).text("FPS"));
                 ui.horizontal(|ui| {
                     if ui
@@ -222,7 +313,7 @@ impl Browser {
                     }
                     ui.label(format!(
                         "{} / {}",
-                        1 + self.clock.frame() % s.frames(),
+                        1 + self.style.timeline.at(self.clock.frame(), s.frames()),
                         s.frames()
                     ));
                 });
@@ -298,6 +389,89 @@ mod tests {
             browser.tick(ctx, true, true);
             assert_eq!(browser.clock.frame(), 9);
             assert_eq!(browser.strip(true).frames(), 12);
+        });
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Timeline {
+    first: u8,
+    last: u8,
+    reverse: bool,
+}
+impl Default for Timeline {
+    fn default() -> Self {
+        Self {
+            first: 0,
+            last: 63,
+            reverse: false,
+        }
+    }
+}
+impl Timeline {
+    pub fn at(&self, tick: usize, count: usize) -> usize {
+        let max = count.saturating_sub(1);
+        let start = (self.first as usize).min(max);
+        let end = (self.last as usize).clamp(start, max);
+        let d = end - start;
+        if !self.reverse || d == 0 {
+            return start + tick % (d + 1);
+        }
+        let t = tick % (2 * d);
+        start + t.min(2 * d - t)
+    }
+}
+#[test]
+fn timeline_bounds_and_pingpong() {
+    let t = Timeline {
+        first: 2,
+        last: 4,
+        reverse: true,
+    };
+    assert_eq!([0, 1, 2, 3, 4].map(|i| t.at(i, 8)), [2, 3, 4, 3, 2]);
+    assert_eq!(t.at(100, 1), 0);
+    assert_eq!(t.at(3, 2), 1);
+}
+
+impl Browser {
+    pub fn terrain(&self, key: &str) -> Option<&Strip> {
+        self.items
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, s)| s)
+    }
+    pub fn terrain_panel(&mut self, ui: &mut egui::Ui, keys: &mut [String; 3]) {
+        ui.collapsing("Tile textures", |ui| {
+            ui.small("Square PNGs in sprites/ · first frame");
+            if ui.button("Refresh files").clicked() {
+                self.refresh(ui.ctx(), Path::new("sprites"));
+            }
+            for (label, key) in ["Floor", "Wall", "Trail"].into_iter().zip(keys) {
+                ui.label(label);
+                egui::ComboBox::from_id_salt(label)
+                    .selected_text(if key.is_empty() {
+                        "Default"
+                    } else {
+                        key.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(key, String::new(), "Default");
+                        for (name, s) in self.items.iter().skip(3) {
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(22.),
+                                    egui::Sense::hover(),
+                                );
+                                s.draw(ui.painter(), r, 0);
+                                ui.selectable_value(key, name.clone(), name);
+                            });
+                        }
+                    });
+                if !key.is_empty() && self.terrain(key).is_none() {
+                    ui.colored_label(super::GOLD, "Missing texture");
+                }
+            }
+            ui.label(&self.notice);
         });
     }
 }

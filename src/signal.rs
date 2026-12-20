@@ -24,10 +24,13 @@ pub struct Signal {
     selected: usize,
     phase: Phase,
     time: f32,
+    patrol_time: f32,
+    pub rules: rules::Rules,
     edit: bool,
     paused: bool,
     history: Vec<(Vec<Actor>, Map)>,
     pub map: Map,
+    pub(crate) textures: browser::Browser,
     brush: Option<Tile>,
     feedback: String,
 }
@@ -87,10 +90,13 @@ impl Signal {
             selected: 0,
             phase: Phase::Ready,
             time: 0.,
+            patrol_time: 0.,
+            rules: Default::default(),
             edit: false,
             paused: false,
             history: vec![],
             map: Map::default(),
+            textures: Default::default(),
             brush: None,
             feedback: String::new(),
         }
@@ -98,6 +104,8 @@ impl Signal {
     fn restart(&mut self) {
         self.phase = Phase::Ready;
         self.time = 0.;
+        self.patrol_time = 0.;
+        self.rules.restart();
         self.paused = false;
         self.live.clone_from(&self.actors);
     }
@@ -117,11 +125,26 @@ impl Signal {
         self.feedback.clear();
         self.restart();
     }
+    fn event(&mut self, name: &str, dt: f32) -> rules::Action {
+        let p = self
+            .live
+            .iter()
+            .find(|a| a.behavior == Role::Pilot)
+            .unwrap()
+            .center();
+        let left = self
+            .live
+            .iter()
+            .filter(|a| a.behavior == Role::Beacon)
+            .count();
+        self.rules.event(name, self.time, dt, p, left)
+    }
     fn step(&mut self, input: Vec2, elapsed: f32) {
         if self.edit || self.paused {
             return;
         }
         if self.phase == Phase::Ready && input != Vec2::ZERO {
+            self.event("start", 0.);
             self.phase = Phase::Running
         }
         if self.phase != Phase::Running {
@@ -132,12 +155,14 @@ impl Signal {
             let dt = remaining.min(DT);
             remaining -= dt;
             self.time += dt;
+            let action = self.event("update", dt);
+            self.patrol_time += dt * action.patrol;
             let mut pilot = None;
             for (a, start) in self.live.iter_mut().zip(&self.actors) {
                 match a.behavior {
                     Role::Pilot => {
                         let pad = Vec2::splat(a.radius);
-                        let to = (a.center() + input.normalize_or_zero() * dt * 4.5)
+                        let to = (a.center() + input.normalize_or_zero() * dt * action.speed)
                             .clamp(pad, SIZE - pad);
                         a.position = self.map.slide(a.center(), to, a.radius).to_array();
                         pilot = Some(a.clone());
@@ -146,7 +171,7 @@ impl Signal {
                         let y = start.position[1];
                         let extent = tiles::patrol_range(start);
                         a.position[1] =
-                            y + extent * (self.time * (1.35 + a.position[0] * 0.055)).sin();
+                            y + extent * (self.patrol_time * (1.35 + a.position[0] * 0.055)).sin();
                     }
                     _ => {}
                 }
@@ -157,16 +182,23 @@ impl Signal {
                 .iter()
                 .any(|a| a.behavior == Role::Patrol && pilot.touches(a))
             {
+                self.event("loss", dt);
                 self.phase = Phase::Lost;
                 return;
             }
+            let mut count = 0;
             for a in &mut self.live {
                 if a.behavior == Role::Beacon && pilot.touches(a) {
                     a.behavior = Role::Decoration;
                     a.radius = 0.;
+                    count += 1;
                 }
             }
+            for _ in 0..count {
+                self.event("collect", dt);
+            }
             if !self.live.iter().any(|a| a.behavior == Role::Beacon) {
+                self.event("win", dt);
                 self.phase = Phase::Won;
                 return;
             }
@@ -207,6 +239,8 @@ impl Signal {
             ui.small("Click or drag to paint. Undo removes one tile.");
         }
         ui.separator();
+        ui.add(egui::Slider::new(&mut self.map.glow, 0.0..=5.).text("Glows"));
+        self.textures.terrain_panel(ui, &mut self.map.textures);
         ui.heading("Scene");
         ui.horizontal(|ui| {
             for role in [Role::Beacon, Role::Patrol, Role::Decoration] {
@@ -309,9 +343,15 @@ impl Signal {
         ui.colored_label(GOLD, &self.feedback);
     }
     pub fn show(&mut self, ctx: &egui::Context, player: bool, blocked: bool) {
+        self.textures.ensure(ctx);
+        if !player && self.rules.window(ctx) {
+            self.restart();
+        }
+        let blocked = blocked || self.rules.editing();
         egui::TopBottomPanel::top("run").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(MINT, "SIGNAL RUN");
+                self.rules.controls(ui, player);
                 ui.label(format!(
                     "{} left   /   {:.1} s",
                     self.live
@@ -408,13 +448,8 @@ impl Signal {
                 }
             }
             let pos = |v: Vec2| rect.min + egui::vec2(v.x, v.y) * k;
-            let pilot = self
-                .live
-                .iter()
-                .find(|a| a.behavior == Role::Pilot)
-                .unwrap()
-                .center();
-            self.map.draw(&paint, rect, k, pilot, self.edit);
+            self.map
+                .draw(&paint, rect, k, &self.live, &self.textures, self.edit);
             for n in 1..32 {
                 for m in 1..18 {
                     paint.circle_filled(

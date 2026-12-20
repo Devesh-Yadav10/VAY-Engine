@@ -13,18 +13,25 @@ pub enum Tile {
 pub struct Map {
     pub cells: [[Tile; 16]; 9],
     pub light: f32,
+    #[serde(default)]
+    pub textures: [String; 3],
+    #[serde(default)]
+    pub glow: f32,
 }
 impl Default for Map {
     fn default() -> Self {
         Self {
             cells: [[Tile::Floor; 16]; 9],
             light: 4.5,
+            textures: Default::default(),
+            glow: 0.,
         }
     }
 }
 impl Map {
     pub fn sample() -> Self {
         let mut map = Self::default();
+        map.glow = 2.4;
         for (x, y) in [(2, 3), (2, 4), (5, 2), (8, 6), (11, 3), (14, 5)] {
             map.cells[y][x] = Tile::Wall;
         }
@@ -47,7 +54,16 @@ impl Map {
         false
     }
     pub fn validate(&self, actors: &[Actor]) -> Result<(), String> {
-        if !(0.0..=9.).contains(&self.light) {
+        for path in &self.textures {
+            if !path.is_empty()
+                && (!path.to_ascii_lowercase().ends_with(".png")
+                    || path.contains(['/', '\\', ':'])
+                    || path.chars().any(char::is_control))
+            {
+                return Err("Invalid tile filename".into());
+            }
+        }
+        if !(0.0..=5.).contains(&self.glow) || !(0.0..=9.).contains(&self.light) {
             return Err("Invalid light radius".into());
         }
         for a in actors {
@@ -128,7 +144,8 @@ impl Map {
         paint: &egui::Painter,
         rect: egui::Rect,
         k: f32,
-        pilot: Vec2,
+        actors: &[Actor],
+        textures: &browser::Browser,
         editing: bool,
     ) {
         let screen = |p: Vec2| rect.min + egui::vec2(p.x, p.y) * k;
@@ -143,6 +160,15 @@ impl Map {
                         (1., C::from_rgb(39, 51, 71)),
                         egui::StrokeKind::Inside,
                     );
+                }
+                let key = &self.textures[match t {
+                    Tile::Floor => 0,
+                    Tile::Wall => 1,
+                    Tile::Trail => 2,
+                }];
+                if let Some(strip) = textures.terrain(key) {
+                    strip.draw(paint, if editing { cell.shrink(1.) } else { cell }, 0);
+                    continue;
                 }
                 match t {
                     Tile::Wall => {
@@ -159,26 +185,75 @@ impl Map {
                 }
             }
         }
-        if self.light == 0. {
-            return;
+        let pilot = actors
+            .iter()
+            .find(|a| a.behavior == Role::Pilot)
+            .unwrap()
+            .center();
+        if self.light > 0. {
+            self.light_mesh(paint, rect, k, pilot, self.light, MINT, true);
         }
+        if self.glow > 0. {
+            for a in actors
+                .iter()
+                .filter(|a| matches!(a.behavior, Role::Patrol | Role::Beacon))
+                .take(12)
+            {
+                self.light_mesh(
+                    paint,
+                    rect,
+                    k,
+                    a.center(),
+                    self.glow,
+                    if a.behavior == Role::Beacon {
+                        GOLD
+                    } else {
+                        C::from_rgb(255, 64, 96)
+                    },
+                    false,
+                );
+            }
+        }
+    }
+    fn light_mesh(
+        &self,
+        paint: &egui::Painter,
+        rect: egui::Rect,
+        k: f32,
+        pilot: Vec2,
+        radius: f32,
+        tint: C,
+        shadow: bool,
+    ) {
+        let screen = |p: Vec2| rect.min + egui::vec2(p.x, p.y) * k;
         let mut mesh = egui::Mesh::default();
         const N: u32 = 6;
-        let stride = 16 * N + 1;
-        for y in 0..=9 * N {
-            for x in 0..stride {
+        let lo = ((pilot - radius).max(Vec2::ZERO) * N as f32)
+            .floor()
+            .as_uvec2();
+        let hi = ((pilot + radius).min(SIZE) * N as f32).ceil().as_uvec2();
+        let stride = hi.x - lo.x + 1;
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
                 let p = Vec2::new(x as f32, y as f32) / N as f32;
-                let strength = (1. - pilot.distance(p) / self.light).max(0.);
+                let strength = (1. - pilot.distance(p) / radius).max(0.);
                 let color = if strength == 0. {
                     C::TRANSPARENT
                 } else if self.visible(pilot, p.min(SIZE - 0.001)) {
-                    C::from_rgba_unmultiplied(44, 237, 204, (95. * strength * strength) as u8)
-                } else {
+                    C::from_rgba_unmultiplied(
+                        tint.r(),
+                        tint.g(),
+                        tint.b(),
+                        (115. * strength * strength) as u8,
+                    )
+                } else if shadow {
                     C::from_black_alpha((145. * strength) as u8)
+                } else {
+                    C::TRANSPARENT
                 };
                 mesh.colored_vertex(screen(p), color);
-                if x > 0 && y > 0 {
-                    let i = y * stride + x;
+                if x > lo.x && y > lo.y {
+                    let i = (y - lo.y) * stride + x - lo.x;
                     mesh.add_triangle(i - stride - 1, i - stride, i);
                     mesh.add_triangle(i - stride - 1, i, i - 1);
                 }

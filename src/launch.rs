@@ -1,5 +1,5 @@
 //! Evaluate trusted local launch scripts in the editor and save a portable
-//! curve. A project never needs to run Lua supplied by another machine.
+//! curve. Drop Lab projects store sampled values only.
 use super::*;
 use mlua::{ChunkMode, HookTriggers, Lua};
 use std::{
