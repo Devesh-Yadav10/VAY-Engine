@@ -1,8 +1,23 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.4
+# VAY Engine 0.5
 
-A small Rust engine for 2D experiments at VAY Studios. The first example, **Drop Lab**, is a playable pegboard and a live scene editor. Try to land a ball in the 100-point lane, remove the middle peg, then repeat the same drop.
+A private Rust engine for 2D experiments at VAY Studios. Start in **Drop Lab** to edit a physics board or choose **Signal Run** to build a timed collection game.
+
+## Projects and export
+
+Open **Projects & export** in the toolbar. Select a template or reopen a saved snapshot. Confirming **Replace** discards the current workspace, including unsaved edits. Save first to keep your changes.
+
+- **Save snapshot** writes a named JSON file under `projects/`. Names accept 1–48 ASCII letters, digits, hyphens and underscores. Use a new name for each revision. Existing files are preserved.
+- **Export player** creates `dist/<name>/` for the current operating system. Copy the entire directory, including `game.json` and any sprites. Keep the name `vay-player.exe` on Windows or `vay-player` on Linux. The player reads its data beside the executable and hides authoring controls.
+- Both commands capture the level design. Scores, active balls and game progress reset at launch. Snapshots reference local sprite files by name. Export copies the selected PNGs, and fails if they are missing or invalid.
+- The editor resolves paths relative to its working directory. Start it in a writable folder. The Drop Lab sidebar's **Save scene** is a separate quick save that overwrites `scene.local.json`.
+
+## Signal Run
+
+Move the teal ring with WASD or arrow keys. Collect every gold diamond while avoiding red patrols. The timer starts with the first movement. Press R to retry.
+
+Choose **Edit level** to freeze play. Select an object on the board or in the scene list, then click empty space to move it. Adjust the coordinates or radius, add gold beacons, red patrols and decorative stars, or delete an object. Undo restores recent edits. Every level needs one pilot and at least one beacon. The editor validates starting positions. Playtest custom levels to check that they are winnable.
 
 ## Run on Windows
 
@@ -46,16 +61,28 @@ Open **Browse sprites** to preview the 12-frame Orbit animation. Assign it to pe
 2. Click **Refresh**, select the thumbnail or name from the list, then choose **Use for balls** or **Use for pegs**.
 3. Save the scene to store filenames and playback speed. A missing file falls back to a built-in sprite. Restore the file and refresh to reconnect it.
 
-The browser reads the first 32 PNG files in filename order. Each image can contain up to 64 frames within 2048 × 512 pixels and 4 MiB. Use trusted local artwork. Local sprites are ignored by Git and excluded from the executable. Distribute any custom PNGs separately in a `sprites/` folder alongside the demo and launch from that directory.
+The browser reads the first 32 PNG files in filename order. Each image can contain up to 64 frames within 2048 × 512 pixels and 4 MiB. Use trusted local artwork. Local sprites are ignored by Git. The export command bundles referenced PNGs in a sibling sprites folder.
 
-## Build a demo
+## Test builds
 
-On main, Windows CI retains a **DropLab-Windows-Debug** artifact for seven days. Extract the archive before running the executable. This is a test build.
+Private main-branch CI keeps two Windows artifacts for seven days. Extract **VAY-Engine-Windows-Debug** for the editor or **SignalRun-Windows-Debug** for the game. Both use debug builds.
 
+For an optimized player, start the editor with `cargo run --release --locked` and choose **Export player**. The player uses a copy of the same binary. This is a local desktop export, with no installer, signing or cross-compilation. The older PowerShell script packages the editor only.
 
-Run `./scripts/export.ps1` on Windows to build and package the executable in `dist/DropLab-Windows.zip`. The board and script are embedded at compile time. To ship your own layout, copy the saved JSON into `assets/board.json` and rebuild. Local saves, scores and active balls stay out of the archive. This packages Drop Lab only.
+To smoke-test a standalone example in a fresh output directory on Windows:
+
+```powershell
+cargo run --locked -- --export-sample dist
+./dist/SignalRun/vay-player.exe --check-game
+```
+
+## Distribution status
+
+This is a private development build. No public license has been selected. Before sharing externally, review the code license, VAY logo and sprite permissions, dependency notices, and any assets included with a game. Commercial game projects remain separate.
 
 ## Architecture
+
+- [Reusable objects](src/objects.rs) store a name, position, circular bounds and game-specific behavior. [Signal Run](src/signal.rs) uses these objects for its level and separate live state. [Project storage](src/project.rs) validates templates, snapshots and player bundles.
 
 - [Simulation](src/lib.rs) owns a hecs world. Static discs have geometry. Moving discs also have a Rapier body handle and lifetime. The fixed 120 Hz loop caps elapsed time at 100 ms, limits active balls to 32 and removes stalled balls after 12 seconds.
 - [Desktop application](src/main.rs) uses egui through eframe's wgpu backend. The [graphics module](src/graphics.rs) maps clicks through the camera and draws cached textures. The example draws shaded sprites, contact-style shadows and finish particles, scores exits and synthesizes tones with rodio. World coordinates span 16 by 9 units with Y increasing downwards.
@@ -66,8 +93,8 @@ Run `cargo fmt --check`, `cargo test --locked` and `cargo build --locked` before
 
 ## Roadmap
 
-1. Extend scene editing to runtime objects and add undo for physics settings.
-2. Add 2D light maps, shadow occlusion, script reload and reusable project export.
+1. Improve per-object editing and undo for physics settings.
+2. Add 2D light maps, shadow occlusion, script reload and asset previews.
 3. Prototype a separate 3D viewport with depth testing, glTF meshes, lighting and Rapier 3D. Keep the 2D example working throughout.
 
 Commercial games live in separate repositories and have no build dependency on this prototype.

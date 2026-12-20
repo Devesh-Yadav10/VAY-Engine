@@ -43,7 +43,7 @@ pub struct Browser {
     stopped: bool,
     notice: String,
 }
-fn png(bytes: &[u8], ctx: &egui::Context, name: &str) -> Result<Strip, String> {
+pub(crate) fn png(bytes: &[u8], ctx: &egui::Context, name: &str) -> Result<Strip, String> {
     if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || &bytes[12..16] != b"IHDR" {
         return Err("Invalid PNG header".into());
     }
@@ -56,6 +56,10 @@ fn png(bytes: &[u8], ctx: &egui::Context, name: &str) -> Result<Strip, String> {
     Strip::new(Sprite::png(ctx, name, bytes)?)
 }
 impl Browser {
+    pub fn stopped_reset(&mut self) {
+        self.stopped = false;
+        self.clock.seek(0);
+    }
     pub fn from_board(data: &str) -> Self {
         Self {
             style: Style::load(data).expect("embedded style"),

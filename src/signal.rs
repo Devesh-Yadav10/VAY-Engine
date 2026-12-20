@@ -1,0 +1,473 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use vay_engine::objects::Object;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Role {
+    Pilot,
+    Beacon,
+    Patrol,
+    Decoration,
+}
+pub type Actor = Object<Role>;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Phase {
+    Ready,
+    Running,
+    Won,
+    Lost,
+}
+pub struct Signal {
+    pub actors: Vec<Actor>,
+    live: Vec<Actor>,
+    selected: usize,
+    phase: Phase,
+    time: f32,
+    edit: bool,
+    paused: bool,
+    history: Vec<Vec<Actor>>,
+    feedback: String,
+}
+pub fn template() -> Vec<Actor> {
+    use Role::*;
+    [
+        (Pilot, 1.5, 4.5),
+        (Beacon, 3., 1.5),
+        (Beacon, 6., 7.4),
+        (Beacon, 9., 2.),
+        (Beacon, 12., 7.),
+        (Beacon, 14.5, 3.),
+        (Patrol, 4.5, 4.5),
+        (Patrol, 7.5, 4.5),
+        (Patrol, 10.5, 4.5),
+        (Patrol, 13.25, 4.5),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (behavior, x, y))| Actor {
+        name: format!("{behavior:?} {}", i + 1),
+        position: [x, y],
+        radius: if behavior == Patrol { 0.36 } else { 0.26 },
+        behavior,
+    })
+    .collect()
+}
+pub fn validate(actors: &[Actor]) -> Result<(), String> {
+    if actors.len() > 128
+        || actors.iter().filter(|a| a.behavior == Role::Pilot).count() != 1
+        || !actors.iter().any(|a| a.behavior == Role::Beacon)
+    {
+        return Err("Keep one pilot and at least one beacon (128 objects maximum).".into());
+    }
+    for (i, a) in actors.iter().enumerate() {
+        if !a.valid(SIZE) || !(0.12..=0.75).contains(&a.radius) {
+            return Err(format!(
+                "Check the name, size and position of object {}.",
+                i + 1
+            ));
+        }
+        if a.behavior != Role::Decoration
+            && actors[..i]
+                .iter()
+                .any(|b| b.behavior != Role::Decoration && a.touches(b))
+        {
+            return Err("Separate the starting positions.".into());
+        }
+    }
+    Ok(())
+}
+impl Signal {
+    pub fn new(actors: Vec<Actor>) -> Self {
+        Self {
+            live: actors.clone(),
+            actors,
+            selected: 0,
+            phase: Phase::Ready,
+            time: 0.,
+            edit: false,
+            paused: false,
+            history: vec![],
+            feedback: String::new(),
+        }
+    }
+    fn restart(&mut self) {
+        self.phase = Phase::Ready;
+        self.time = 0.;
+        self.paused = false;
+        self.live.clone_from(&self.actors);
+    }
+    fn change(&mut self, actors: Vec<Actor>, index: usize) {
+        if let Err(e) = validate(&actors) {
+            self.feedback = e;
+            return;
+        }
+        if self.history.len() >= 64 {
+            self.history.remove(0);
+        }
+        self.history
+            .push(std::mem::replace(&mut self.actors, actors));
+        self.selected = index;
+        self.feedback.clear();
+        self.restart();
+    }
+    fn step(&mut self, input: Vec2, elapsed: f32) {
+        if self.edit || self.paused {
+            return;
+        }
+        if self.phase == Phase::Ready && input != Vec2::ZERO {
+            self.phase = Phase::Running
+        }
+        if self.phase != Phase::Running {
+            return;
+        }
+        let mut remaining = elapsed.clamp(0., 0.1);
+        while remaining > 0. {
+            let dt = remaining.min(DT);
+            remaining -= dt;
+            self.time += dt;
+            let mut pilot = None;
+            for (a, start) in self.live.iter_mut().zip(&self.actors) {
+                match a.behavior {
+                    Role::Pilot => {
+                        let pad = Vec2::splat(a.radius);
+                        a.position = (a.center() + input.normalize_or_zero() * dt * 4.5)
+                            .clamp(pad, SIZE - pad)
+                            .to_array();
+                        pilot = Some(a.clone());
+                    }
+                    Role::Patrol => {
+                        let y = start.position[1];
+                        let extent = (y - a.radius).min(HEIGHT - y - a.radius).min(3.5);
+                        a.position[1] =
+                            y + extent * (self.time * (1.35 + a.position[0] * 0.055)).sin();
+                    }
+                    _ => {}
+                }
+            }
+            let pilot = pilot.unwrap();
+            if self
+                .live
+                .iter()
+                .any(|a| a.behavior == Role::Patrol && pilot.touches(a))
+            {
+                self.phase = Phase::Lost;
+                return;
+            }
+            for a in &mut self.live {
+                if a.behavior == Role::Beacon && pilot.touches(a) {
+                    a.behavior = Role::Decoration;
+                    a.radius = 0.;
+                }
+            }
+            if !self.live.iter().any(|a| a.behavior == Role::Beacon) {
+                self.phase = Phase::Won;
+                return;
+            }
+        }
+    }
+    fn panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Scene");
+        ui.horizontal(|ui| {
+            for role in [Role::Beacon, Role::Patrol, Role::Decoration] {
+                if ui
+                    .small_button(match role {
+                        Role::Beacon => "+ Gold",
+                        Role::Patrol => "+ Red",
+                        _ => "+ Star",
+                    })
+                    .clicked()
+                {
+                    let mut next = self.actors.clone();
+                    let i = next.len();
+                    let mut actor = Actor {
+                        name: format!("{role:?} {}", i + 1),
+                        position: [1., 1.],
+                        radius: 0.28,
+                        behavior: role,
+                    };
+                    for n in 0..105 {
+                        actor.position = [(n % 15 + 1) as f32, (n / 15 + 1) as f32];
+                        if !next.iter().any(|a| a.touches(&actor)) {
+                            break;
+                        }
+                    }
+                    next.push(actor);
+                    self.change(next, i);
+                }
+            }
+        });
+        egui::ScrollArea::vertical()
+            .max_height(150.)
+            .id_salt("actors")
+            .show(ui, |ui| {
+                for (i, a) in self.actors.iter().enumerate() {
+                    if ui.selectable_label(i == self.selected, &a.name).clicked() {
+                        self.selected = i;
+                    }
+                }
+            });
+        ui.separator();
+        let i = self.selected;
+        let mut a = self.actors[i].clone();
+        ui.strong(format!("{:?}", a.behavior));
+        ui.small("Click empty space to move.");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut a.position[0])
+                    .prefix("X ")
+                    .speed(0.02),
+            );
+            ui.add(
+                egui::DragValue::new(&mut a.position[1])
+                    .prefix("Y ")
+                    .speed(0.02),
+            );
+        });
+        ui.add(egui::Slider::new(&mut a.radius, 0.12..=0.75).text("Radius"));
+        if a != self.actors[i] {
+            let mut next = self.actors.clone();
+            next[i] = a;
+            self.change(next, i);
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Delete").clicked() {
+                let mut next = self.actors.clone();
+                next.remove(i);
+                self.change(next, 0);
+            }
+            if ui
+                .add_enabled(!self.history.is_empty(), egui::Button::new("Undo"))
+                .clicked()
+            {
+                self.actors = self.history.pop().unwrap();
+                self.selected = 0;
+                self.feedback.clear();
+                self.restart();
+            }
+        });
+        ui.colored_label(GOLD, &self.feedback);
+    }
+    pub fn show(&mut self, ctx: &egui::Context, player: bool, blocked: bool) {
+        egui::TopBottomPanel::top("run").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(MINT, "SIGNAL RUN");
+                ui.label(format!(
+                    "{} left   /   {:.1} s",
+                    self.live
+                        .iter()
+                        .filter(|a| a.behavior == Role::Beacon)
+                        .count(),
+                    self.time
+                ));
+                if !player
+                    && ui
+                        .button(if self.edit { "Play" } else { "Edit level" })
+                        .clicked()
+                {
+                    self.edit = !self.edit;
+                    self.restart();
+                }
+                if ui.button("Restart").clicked() {
+                    self.restart();
+                }
+                if !self.edit
+                    && ui
+                        .button(if self.paused { "Resume" } else { "Pause" })
+                        .clicked()
+                {
+                    self.paused = !self.paused;
+                }
+                ui.weak("WASD or arrows   •   Collect gold, evade red");
+            });
+        });
+        if self.edit {
+            egui::SidePanel::right("actors")
+                .exact_width(214.)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.panel(ui));
+                });
+        }
+        if !blocked && !ctx.wants_keyboard_input() {
+            let (v, dt, restart) = ctx.input(|i| {
+                use egui::Key::*;
+                let held = |x, y| {
+                    if i.key_down(x) || i.key_down(y) {
+                        1.
+                    } else {
+                        0.
+                    }
+                };
+                (
+                    Vec2::new(
+                        held(D, ArrowRight) - held(A, ArrowLeft),
+                        held(S, ArrowDown) - held(W, ArrowUp),
+                    ),
+                    i.unstable_dt,
+                    i.key_pressed(R),
+                )
+            });
+            if restart {
+                self.restart()
+            } else {
+                self.step(v, dt)
+            }
+        }
+        if self.phase == Phase::Running && !self.paused && !blocked {
+            ctx.request_repaint();
+        }
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let k = (ui.available_width() / WIDTH).min(ui.available_height() / HEIGHT);
+            if k <= 0. {
+                return;
+            }
+            let rect =
+                egui::Rect::from_center_size(ui.max_rect().center(), egui::vec2(WIDTH, HEIGHT) * k);
+            let response = ui.allocate_rect(rect, egui::Sense::click());
+            let paint = ui.painter_at(rect);
+            paint.rect_filled(rect, 8., INK);
+            if self.edit && response.clicked() {
+                if let Some(mouse) = response.interact_pointer_pos() {
+                    let p = (mouse - rect.min) / k;
+                    let at = Vec2::new(p.x, p.y);
+                    if let Some(i) = self.actors.iter().rposition(|a| a.contains(at)) {
+                        self.selected = i;
+                    } else {
+                        let mut next = self.actors.clone();
+                        next[self.selected].position = at.to_array();
+                        self.change(next, self.selected);
+                    }
+                }
+            }
+            let pos = |v: Vec2| rect.min + egui::vec2(v.x, v.y) * k;
+            for n in 1..32 {
+                for m in 1..18 {
+                    paint.circle_filled(
+                        pos(Vec2::new(n as f32, m as f32) * 0.5),
+                        1.,
+                        C::from_rgb(35, 52, 75),
+                    );
+                }
+            }
+            for (i, a) in self.live.iter().enumerate() {
+                if a.radius == 0. {
+                    continue;
+                }
+                let c = pos(a.center());
+                let r = a.radius * k;
+                let color = match a.behavior {
+                    Role::Pilot => MINT,
+                    Role::Beacon => GOLD,
+                    Role::Patrol => C::from_rgb(255, 87, 105),
+                    Role::Decoration => C::from_rgb(111, 134, 184),
+                };
+                paint.circle_filled(c, r * 1.65, color.gamma_multiply(0.12));
+                match a.behavior {
+                    Role::Pilot => {
+                        paint.circle_filled(c, r, color);
+                        paint.circle_filled(c, r * 0.52, INK);
+                    }
+                    Role::Beacon | Role::Decoration => {
+                        paint.add(egui::Shape::convex_polygon(
+                            vec![
+                                c - egui::vec2(0., r),
+                                c + egui::vec2(r, 0.),
+                                c + egui::vec2(0., r),
+                                c - egui::vec2(r, 0.),
+                            ],
+                            color,
+                            egui::Stroke::NONE,
+                        ));
+                    }
+                    Role::Patrol => {
+                        paint.circle_filled(c, r, color);
+                        for s in [-1., 1.] {
+                            let d = egui::vec2(1., s) * r * 0.43;
+                            paint.line_segment([c - d, c + d], (2., INK));
+                        }
+                    }
+                }
+                if self.edit && i == self.selected {
+                    paint.circle_stroke(c, r + 5., (2., C::WHITE));
+                }
+            }
+            if !self.edit {
+                let text = if self.paused {
+                    "Paused"
+                } else {
+                    match self.phase {
+                        Phase::Ready => "Move to start",
+                        Phase::Won => "All signals collected   /   R to replay",
+                        Phase::Lost => "Signal lost   /   R to retry",
+                        _ => "",
+                    }
+                };
+                if !text.is_empty() {
+                    paint.text(
+                        rect.center_bottom() - egui::vec2(0., k * 0.45),
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        egui::FontId::proportional((k * 0.36).clamp(12., 25.)),
+                        C::WHITE,
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn win_then_restart() {
+        let mut objects = template();
+        objects.truncate(2);
+        objects[1].position = [3., 4.5];
+        let mut run = Signal::new(objects.clone());
+        for _ in 0..5 {
+            run.step(Vec2::X, 0.1);
+        }
+        assert_eq!(run.phase, Phase::Won);
+        assert_eq!(objects, run.actors);
+        run.restart();
+        assert_eq!(run.live, objects);
+        assert_eq!(run.phase, Phase::Ready);
+    }
+    #[test]
+    fn patrol_collision_and_pause() {
+        let mut objects = template();
+        objects[6].position = [2.2, 4.5];
+        let mut run = Signal::new(objects);
+        run.paused = true;
+        run.step(Vec2::X, 0.1);
+        assert_eq!(run.time, 0.);
+        run.paused = false;
+        run.step(Vec2::X, 0.1);
+        assert_eq!(run.phase, Phase::Lost);
+    }
+    #[test]
+    fn malformed_levels() {
+        let mut objects = template();
+        assert!(validate(&objects).is_ok());
+        objects[1].position = objects[0].position;
+        assert!(validate(&objects).is_err());
+        objects.remove(0);
+        assert!(validate(&objects).is_err());
+        let mut objects = template();
+        objects.retain(|a| a.behavior != Role::Beacon);
+        assert!(validate(&objects).is_err());
+        let mut objects = template();
+        objects[0].radius = f32::NAN;
+        assert!(validate(&objects).is_err());
+    }
+    #[test]
+    fn editor_draws_and_freezes_game() {
+        let mut run = Signal::new(template());
+        run.edit = true;
+        let ctx = egui::Context::default();
+        let out = ctx.run(Default::default(), |ctx| run.show(ctx, false, false));
+        assert!(!out.shapes.is_empty());
+        run.step(Vec2::Y, 0.1);
+        assert_eq!(run.live, run.actors);
+    }
+}

@@ -2,6 +2,8 @@ mod art;
 mod browser;
 mod editor;
 mod history;
+mod project;
+mod signal;
 use graphics::Camera;
 const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
 use eframe::egui::{self, Color32 as C, Vec2 as Size};
@@ -18,6 +20,7 @@ const GOLD: C = C::from_rgb(255, 188, 83);
 const INK: C = C::from_rgb(10, 16, 30);
 
 struct DropLab {
+    workspace: project::Workspace,
     editor: editor::Editor,
     browser: browser::Browser,
     art: Option<art::Art>,
@@ -47,6 +50,7 @@ impl DropLab {
         let lua = mlua::Lua::new();
         let launch = lua.load(SCRIPT).eval().unwrap();
         Self {
+            workspace: Default::default(),
             editor: Default::default(),
             browser: browser::Browser::from_board(BOARD),
             art: None,
@@ -115,16 +119,9 @@ impl DropLab {
     }
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(16.);
-        let art = self.art.get_or_insert_with(|| art::Art::new(ui.ctx()));
-        ui.horizontal(|ui| {
-            ui.image((art.logo.0.id(), Size::splat(64.)));
-            ui.vertical(|ui| {
-                ui.add_space(9.);
-                ui.colored_label(MINT, concat!("ENGINE  /  ", env!("CARGO_PKG_VERSION")));
-                ui.heading("Drop Lab");
-            });
-        });
-        ui.add_space(12.);
+        ui.colored_label(MINT, "BOARD");
+        ui.heading("Drop Lab");
+        ui.add_space(8.);
         if ui.button("Browse sprites…").clicked() {
             self.browser.open = true;
         }
@@ -349,13 +346,21 @@ impl DropLab {
 }
 impl eframe::App for DropLab {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::R)) {
+        self.projects(ctx);
+        if let Some(signal) = &mut self.workspace.signal {
+            signal.show(ctx, self.workspace.player, self.workspace.open);
+            return;
+        }
+        if !self.workspace.open
+            && !ctx.wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::R))
+        {
             self.reset();
         }
-        if !self.edit && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+        if !self.workspace.open && !self.edit && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.paused = !self.paused;
         }
-        if !self.paused && !self.edit {
+        if !self.workspace.open && !self.paused && !self.edit {
             for x in self.sim.advance(ctx.input(|i| i.unstable_dt)) {
                 let n = points(x);
                 self.score += n;
@@ -367,6 +372,21 @@ impl eframe::App for DropLab {
         }
         self.browser
             .tick(ctx, !self.paused && !self.edit, self.sim.active() > 0);
+        if self.workspace.player {
+            egui::TopBottomPanel::top("score").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(MINT, "DROP LAB");
+                    ui.strong(format!("Score {}   /   {} drops", self.score, self.shots));
+                    ui.label("Click to drop   •   Space to pause   •   R to restart");
+                    ui.checkbox(&mut self.sound, "Sound");
+                });
+            });
+            egui::CentralPanel::default().show(ctx, |ui| self.board(ui));
+            if self.sim.active() > 0 && !self.paused {
+                ctx.request_repaint();
+            }
+            return;
+        }
         self.browser.window(ctx);
         egui::SidePanel::left("tools")
             .exact_width(212.)
@@ -386,12 +406,36 @@ impl eframe::App for DropLab {
         }
         egui::CentralPanel::default().show(ctx, |ui| self.board(ui));
         // A click may spawn the first body after the update phase.
-        if !self.paused && !self.edit && self.sim.active() > 0 {
+        if !self.workspace.open && !self.paused && !self.edit && self.sim.active() > 0 {
             ctx.request_repaint();
         }
     }
 }
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let exe = std::env::current_exe()?;
+    let player = exe.file_stem().is_some_and(|s| s == "vay-player");
+    let arg = std::env::args().nth(1);
+    let mut game = None;
+    if player {
+        let dir = exe.parent().ok_or("Player directory missing")?;
+        std::env::set_current_dir(dir)?;
+        let p = project::Project::read(&dir.join("game.json"))?;
+        if arg.as_deref() == Some("--check-game") {
+            return Ok(());
+        }
+        game = Some(p);
+    } else if arg.as_deref() == Some("--export-sample") {
+        let root = std::env::args_os()
+            .nth(2)
+            .ok_or("Provide an output directory")?;
+        project::Project::sample().export(
+            std::path::Path::new(&root),
+            "SignalRun",
+            std::path::Path::new("sprites"),
+            &exe,
+        )?;
+        return Ok(());
+    }
     let opts = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -401,13 +445,19 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "VAY Engine / Drop Lab",
+        if player { "VAY Player" } else { "VAY Engine" },
         opts,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            Ok(Box::new(DropLab::new()))
+            let mut app = DropLab::new();
+            if let Some(p) = game {
+                app.switch_project(p);
+                app.workspace.player = true;
+            }
+            Ok(Box::new(app))
         }),
-    )
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -427,6 +477,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
+                app.projects(ctx);
                 egui::SidePanel::left("tools").show(ctx, |ui| app.sidebar(ui));
                 egui::CentralPanel::default().show(ctx, |ui| app.board(ui));
             },
