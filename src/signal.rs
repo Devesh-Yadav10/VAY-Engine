@@ -1,4 +1,5 @@
 use super::*;
+use crate::tiles::{Map, Tile};
 use serde::{Deserialize, Serialize};
 use vay_engine::objects::Object;
 
@@ -25,7 +26,9 @@ pub struct Signal {
     time: f32,
     edit: bool,
     paused: bool,
-    history: Vec<Vec<Actor>>,
+    history: Vec<(Vec<Actor>, Map)>,
+    pub map: Map,
+    brush: Option<Tile>,
     feedback: String,
 }
 pub fn template() -> Vec<Actor> {
@@ -87,6 +90,8 @@ impl Signal {
             edit: false,
             paused: false,
             history: vec![],
+            map: Map::default(),
+            brush: None,
             feedback: String::new(),
         }
     }
@@ -97,15 +102,17 @@ impl Signal {
         self.live.clone_from(&self.actors);
     }
     fn change(&mut self, actors: Vec<Actor>, index: usize) {
-        if let Err(e) = validate(&actors) {
+        if let Err(e) = validate(&actors).and_then(|_| self.map.validate(&actors)) {
             self.feedback = e;
             return;
         }
         if self.history.len() >= 64 {
             self.history.remove(0);
         }
-        self.history
-            .push(std::mem::replace(&mut self.actors, actors));
+        self.history.push((
+            std::mem::replace(&mut self.actors, actors),
+            self.map.clone(),
+        ));
         self.selected = index;
         self.feedback.clear();
         self.restart();
@@ -130,14 +137,14 @@ impl Signal {
                 match a.behavior {
                     Role::Pilot => {
                         let pad = Vec2::splat(a.radius);
-                        a.position = (a.center() + input.normalize_or_zero() * dt * 4.5)
-                            .clamp(pad, SIZE - pad)
-                            .to_array();
+                        let to = (a.center() + input.normalize_or_zero() * dt * 4.5)
+                            .clamp(pad, SIZE - pad);
+                        a.position = self.map.slide(a.center(), to, a.radius).to_array();
                         pilot = Some(a.clone());
                     }
                     Role::Patrol => {
                         let y = start.position[1];
-                        let extent = (y - a.radius).min(HEIGHT - y - a.radius).min(3.5);
+                        let extent = tiles::patrol_range(start);
                         a.position[1] =
                             y + extent * (self.time * (1.35 + a.position[0] * 0.055)).sin();
                     }
@@ -165,7 +172,41 @@ impl Signal {
             }
         }
     }
+    fn stamp(&mut self, at: Vec2, tile: Tile) {
+        let (x, y) = (at.x.floor() as usize, at.y.floor() as usize);
+        if x >= 16 || y >= 9 || self.map.cells[y][x] == tile {
+            return;
+        }
+        let mut map = self.map.clone();
+        map.cells[y][x] = tile;
+        if let Err(e) = map.validate(&self.actors) {
+            self.feedback = e;
+            return;
+        }
+        if self.history.len() >= 64 {
+            self.history.remove(0);
+        }
+        self.history
+            .push((self.actors.clone(), std::mem::replace(&mut self.map, map)));
+        self.feedback.clear();
+    }
     fn panel(&mut self, ui: &mut egui::Ui) {
+        ui.colored_label(MINT, "TERRAIN");
+        ui.horizontal_wrapped(|ui| {
+            for (brush, label) in [
+                (None, "Select"),
+                (Some(Tile::Wall), "Wall"),
+                (Some(Tile::Trail), "Trail"),
+                (Some(Tile::Floor), "Erase"),
+            ] {
+                ui.selectable_value(&mut self.brush, brush, label);
+            }
+        });
+        ui.add(egui::Slider::new(&mut self.map.light, 0.0..=9.).text("Light"));
+        if self.brush.is_some() {
+            ui.small("Click or drag to paint. Undo removes one tile.");
+        }
+        ui.separator();
         ui.heading("Scene");
         ui.horizontal(|ui| {
             for role in [Role::Beacon, Role::Patrol, Role::Decoration] {
@@ -187,7 +228,9 @@ impl Signal {
                     };
                     for n in 0..105 {
                         actor.position = [(n % 15 + 1) as f32, (n / 15 + 1) as f32];
-                        if !next.iter().any(|a| a.touches(&actor)) {
+                        if !next.iter().any(|a| a.touches(&actor))
+                            && self.map.validate(std::slice::from_ref(&actor)).is_ok()
+                        {
                             break;
                         }
                     }
@@ -200,17 +243,33 @@ impl Signal {
             .max_height(150.)
             .id_salt("actors")
             .show(ui, |ui| {
-                for (i, a) in self.actors.iter().enumerate() {
-                    if ui.selectable_label(i == self.selected, &a.name).clicked() {
-                        self.selected = i;
-                    }
+                for role in [Role::Pilot, Role::Beacon, Role::Patrol, Role::Decoration] {
+                    let count = self.actors.iter().filter(|a| a.behavior == role).count();
+                    egui::CollapsingHeader::new(format!("{role:?}  ·  {count}"))
+                        .id_salt(format!("{role:?}"))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for (i, a) in self
+                                .actors
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, a)| a.behavior == role)
+                            {
+                                if ui.selectable_label(i == self.selected, &a.name).clicked() {
+                                    self.selected = i;
+                                    self.brush = None;
+                                }
+                            }
+                        });
                 }
             });
         ui.separator();
         let i = self.selected;
         let mut a = self.actors[i].clone();
         ui.strong(format!("{:?}", a.behavior));
-        ui.small("Click empty space to move.");
+        if self.brush.is_none() {
+            ui.small("Click empty space to move.");
+        }
         ui.horizontal(|ui| {
             ui.add(
                 egui::DragValue::new(&mut a.position[0])
@@ -239,7 +298,9 @@ impl Signal {
                 .add_enabled(!self.history.is_empty(), egui::Button::new("Undo"))
                 .clicked()
             {
-                self.actors = self.history.pop().unwrap();
+                let (actors, map) = self.history.pop().unwrap();
+                self.actors = actors;
+                self.map.cells = map.cells;
                 self.selected = 0;
                 self.feedback.clear();
                 self.restart();
@@ -322,14 +383,22 @@ impl Signal {
             }
             let rect =
                 egui::Rect::from_center_size(ui.max_rect().center(), egui::vec2(WIDTH, HEIGHT) * k);
-            let response = ui.allocate_rect(rect, egui::Sense::click());
+            let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
             let paint = ui.painter_at(rect);
             paint.rect_filled(rect, 8., INK);
-            if self.edit && response.clicked() {
+            if self.edit
+                && !blocked
+                && (response.clicked()
+                    || (self.brush.is_some() && response.dragged_by(egui::PointerButton::Primary)))
+            {
                 if let Some(mouse) = response.interact_pointer_pos() {
                     let p = (mouse - rect.min) / k;
                     let at = Vec2::new(p.x, p.y);
-                    if let Some(i) = self.actors.iter().rposition(|a| a.contains(at)) {
+                    if let Some(tile) = self.brush {
+                        if rect.contains(mouse) {
+                            self.stamp(at, tile);
+                        }
+                    } else if let Some(i) = self.actors.iter().rposition(|a| a.contains(at)) {
                         self.selected = i;
                     } else {
                         let mut next = self.actors.clone();
@@ -339,6 +408,13 @@ impl Signal {
                 }
             }
             let pos = |v: Vec2| rect.min + egui::vec2(v.x, v.y) * k;
+            let pilot = self
+                .live
+                .iter()
+                .find(|a| a.behavior == Role::Pilot)
+                .unwrap()
+                .center();
+            self.map.draw(&paint, rect, k, pilot, self.edit);
             for n in 1..32 {
                 for m in 1..18 {
                     paint.circle_filled(
@@ -469,5 +545,54 @@ mod tests {
         assert!(!out.shapes.is_empty());
         run.step(Vec2::Y, 0.1);
         assert_eq!(run.live, run.actors);
+    }
+}
+
+#[cfg(test)]
+mod terrain_tests {
+    use super::*;
+    #[test]
+    fn sample_has_a_winning_route() {
+        let mut run = Signal::new(template());
+        run.map = Map::sample();
+        for (x, y) in [
+            (1.5, 0.29),
+            (3., 0.29),
+            (3., 1.5),
+            (3., 0.29),
+            (6.36, 0.29),
+            (6.36, 7.4),
+            (6.36, 0.29),
+            (9., 0.29),
+            (9., 2.),
+            (9., 0.29),
+            (12.36, 0.29),
+            (12.36, 7.),
+            (12.36, 0.29),
+            (14.5, 0.29),
+            (14.5, 3.),
+        ] {
+            for _ in 0..250 {
+                let diff = Vec2::new(x, y) - run.live[0].center();
+                if diff.length() < 0.02 || run.phase == Phase::Won {
+                    break;
+                }
+                run.step(diff, DT);
+                assert_ne!(run.phase, Phase::Lost);
+            }
+        }
+        assert_eq!(run.phase, Phase::Won);
+    }
+    #[test]
+    fn painting_respects_starts() {
+        let mut run = Signal::new(template());
+        run.stamp(Vec2::new(1.5, 4.5), Tile::Wall);
+        assert!(run.history.is_empty());
+        run.stamp(Vec2::new(2.5, 4.5), Tile::Wall);
+        assert_eq!(run.history.len(), 1);
+        for _ in 0..10 {
+            run.step(Vec2::X, 0.1);
+        }
+        assert!(run.live[0].position[0] < 1.75);
     }
 }

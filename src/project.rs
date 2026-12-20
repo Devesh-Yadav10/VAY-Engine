@@ -10,13 +10,21 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "game")]
 pub enum Project {
-    DropLab { scene: Scene, style: browser::Style },
-    SignalRun { objects: Vec<Actor> },
+    DropLab {
+        scene: Scene,
+        style: browser::Style,
+    },
+    SignalRun {
+        objects: Vec<Actor>,
+        #[serde(default)]
+        map: tiles::Map,
+    },
 }
 impl Project {
     pub fn sample() -> Self {
         Self::SignalRun {
             objects: signal::template(),
+            map: tiles::Map::sample(),
         }
     }
     fn board() -> Self {
@@ -27,9 +35,13 @@ impl Project {
     }
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::SignalRun { objects } => signal::validate(objects),
+            Self::SignalRun { objects, map } => {
+                signal::validate(objects).and_then(|_| map.validate(objects))
+            }
             Self::DropLab { scene, style } => {
                 Scene::parse(&serde_json::to_string(scene).map_err(err)?)?;
+                launch::validate(&style.curve)?;
+                style.effects.validate()?;
                 if !(1..=30).contains(&style.fps) {
                     return Err("Invalid animation speed".into());
                 }
@@ -188,6 +200,7 @@ impl DropLab {
         if let Some(run) = &self.workspace.signal {
             Project::SignalRun {
                 objects: run.actors.clone(),
+                map: run.map.clone(),
             }
         } else {
             Project::DropLab {
@@ -197,6 +210,7 @@ impl DropLab {
         }
     }
     pub fn switch_project(&mut self, p: Project) {
+        self.watch = Default::default();
         self.editor.clear();
         self.history = Default::default();
         self.edit = false;
@@ -210,7 +224,11 @@ impl DropLab {
                 self.browser.style = style;
                 None
             }
-            Project::SignalRun { objects } => Some(Signal::new(objects)),
+            Project::SignalRun { objects, map } => {
+                let mut s = Signal::new(objects);
+                s.map = map;
+                Some(s)
+            }
         };
         self.reset();
         self.workspace.open = false;
@@ -425,5 +443,30 @@ mod tests {
         assert!(!app.edit);
         assert_eq!(app.sim.active(), 0);
         assert_eq!(app.snapshot(), Project::board());
+    }
+}
+
+#[cfg(test)]
+mod compatibility {
+    use super::*;
+    #[test]
+    fn old_snapshot_and_new_settings() {
+        let mut legacy = serde_json::to_value(Project::sample()).unwrap();
+        legacy.as_object_mut().unwrap().remove("map");
+        let p: Project = serde_json::from_value(legacy).unwrap();
+        p.validate().unwrap();
+        if let Project::SignalRun { map, .. } = p {
+            assert_eq!(map, tiles::Map::default())
+        } else {
+            panic!()
+        }
+        let mut app = DropLab::with_audio(None);
+        app.browser.style.effects.burst.count = 31;
+        app.browser.style.curve = vec![1.; 257];
+        let p = app.snapshot();
+        let saved = serde_json::to_vec(&p).unwrap();
+        let restored = serde_json::from_slice::<Project>(&saved).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(p, restored);
     }
 }

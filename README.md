@@ -1,6 +1,6 @@
 <img src="assets/vay.png" width="132" alt="VAY">
 
-# VAY Engine 0.5
+# VAY Engine 0.6
 
 A private Rust engine for 2D experiments at VAY Studios. Start in **Drop Lab** to edit a physics board or choose **Signal Run** to build a timed collection game.
 
@@ -18,6 +18,28 @@ Open **Projects & export** in the toolbar. Select a template or reopen a saved s
 Move the teal ring with WASD or arrow keys. Collect every gold diamond while avoiding red patrols. The timer starts with the first movement. Press R to retry.
 
 Choose **Edit level** to freeze play. Select an object on the board or in the scene list, then click empty space to move it. Adjust the coordinates or radius, add gold beacons, red patrols and decorative stars, or delete an object. Undo restores recent edits. Every level needs one pilot and at least one beacon. The editor validates starting positions. Playtest custom levels to check that they are winnable.
+
+### Terrain and light
+
+In **Edit level**, pick **Wall**, **Trail** or **Erase** and click or drag over the 16 × 9 grid. Undo restores one tile per step. Walls block the pilot and cast shadows from the moving pilot light. Trails mark the floor without blocking movement. Adjust **Light** to set its radius in board units or use zero to turn it off. The editor rejects walls on object starts and patrol paths. A custom layout can still isolate a beacon.
+
+**Select** returns to object editing. The scene list groups objects by role. Choosing an object also switches back to Select. Older project files without a map open with an empty floor.
+
+### Drop Lab effects and scripting
+
+- **Finish particles** controls burst count, speed, lifetime, gravity, arc, size and color. Preview emits a burst near the center finish lane. At most 4,096 particles are alive at once.
+- **Audio mixer** sets master, drop and score volume. Test buttons play the individual channels when an audio device is available and sound is enabled.
+- **Launch script** can create a local copy of the built-in script. Enable **Watch local file** and edit `launch.local.lua` in the working directory. Use trusted scripts only. The editor checks for changes twice per second. A failed update keeps the previous curve. Turning off watching retains that curve. **Use built-in script** clears it.
+
+Return a pure function of horizontal position, for example:
+
+```lua
+return function(x)
+    return 2 * math.sin(x)
+end
+```
+
+Local scripts have access to math and run with resource limits. The editor evaluates 257 evenly spaced positions over the board, clamps speed to ±12 and interpolates between samples. Sharp changes can be smoothed. Saved scenes, snapshots and exported players carry the sampled curve and effects settings. The script source stays local and watching is disabled on load.
 
 ## Run on Windows
 
@@ -94,7 +116,7 @@ Run `cargo fmt --check`, `cargo test --locked` and `cargo build --locked` before
 ## Roadmap
 
 1. Improve per-object editing and undo for physics settings.
-2. Add 2D light maps, shadow occlusion, script reload and asset previews.
+2. Extend the pilot light to multiple sources and support custom terrain textures.
 3. Prototype a separate 3D viewport with depth testing, glTF meshes, lighting and Rapier 3D. Keep the 2D example working throughout.
 
 Commercial games live in separate repositories and have no build dependency on this prototype.

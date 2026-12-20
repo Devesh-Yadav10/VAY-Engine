@@ -152,7 +152,41 @@ pub struct Disc {
 }
 struct Body(RigidBodyHandle);
 struct Lifetime(f32);
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Burst {
+    pub count: u8,
+    pub speed: f32,
+    pub life: f32,
+    pub spread: f32,
+    pub size: f32,
+    pub gravity: f32,
+    pub color: [u8; 3],
+}
+impl Default for Burst {
+    fn default() -> Self {
+        Self {
+            count: 16,
+            speed: 5.,
+            life: 0.45,
+            spread: 156.,
+            size: 0.08,
+            gravity: 3.,
+            color: [255, 188, 83],
+        }
+    }
+}
+impl Burst {
+    pub fn valid(&self) -> bool {
+        self.count <= 64
+            && (0.5..=9.).contains(&self.speed)
+            && (0.1..=2.).contains(&self.life)
+            && (0.0..=180.).contains(&self.spread)
+            && (0.02..=0.2).contains(&self.size)
+            && (0.0..=20.).contains(&self.gravity)
+    }
+}
 pub struct Spark {
+    pub settings: Burst,
     pub position: Vec2,
     pub velocity: Vec2,
     pub remaining: f32,
@@ -171,10 +205,43 @@ pub struct Simulation {
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     pub sparks: Vec<Spark>,
+    pub burst: Burst,
     pub gravity: f32,
     accumulator: f32,
 }
 impl Simulation {
+    pub fn emit(&mut self, p: Vec2) {
+        let b = self.burst;
+        if !b.valid() {
+            return;
+        }
+        for i in 0..b.count {
+            if self.sparks.len() >= 4096 {
+                break;
+            }
+            let t = if b.count == 1 {
+                0.5
+            } else {
+                i as f32 / (b.count - 1) as f32
+            };
+            let angle = -std::f32::consts::FRAC_PI_2 + (t - 0.5) * b.spread.to_radians();
+            self.sparks.push(Spark {
+                position: p,
+                velocity: Vec2::from_angle(angle) * b.speed * (0.4 + 0.2 * (i % 4) as f32),
+                remaining: b.life,
+                settings: b,
+            });
+        }
+    }
+    pub fn age_sparks(&mut self, dt: f32) {
+        self.sparks.retain_mut(|s| {
+            s.remaining -= dt;
+            s.velocity.y += s.settings.gravity * dt;
+            s.position += s.velocity * dt;
+            s.remaining > 0.
+        });
+    }
+
     pub fn new(scene: &Scene) -> Self {
         let mut sim = Self {
             gravity: scene.gravity,
@@ -267,11 +334,8 @@ impl Simulation {
             &(),
             &(),
         );
-        self.sparks.retain_mut(|s| {
-            s.remaining -= DT;
-            s.position += s.velocity * DT;
-            s.remaining > 0.
-        });
+        self.age_sparks(DT);
+        let mut origins = Vec::new();
         let mut finished = Vec::new();
         for (id, (d, b, t)) in self
             .entities
@@ -282,17 +346,14 @@ impl Simulation {
             t.0 -= DT;
             if p.y >= HEIGHT - 0.3 {
                 exits.push(p.x);
-                for i in 0..16 {
-                    self.sparks.push(Spark {
-                        position: d.center,
-                        velocity: Vec2::from_angle(-0.2 - i as f32 * 0.18) * (2. + (i % 4) as f32),
-                        remaining: 0.45,
-                    })
-                }
+                origins.push(d.center);
             }
             if p.y >= HEIGHT - 0.3 || t.0 <= 0. {
                 finished.push((id, b.0))
             }
+        }
+        for p in origins {
+            self.emit(p);
         }
         for (id, h) in finished {
             self.entities.despawn(id).unwrap();

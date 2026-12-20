@@ -91,3 +91,16 @@ fn bounded_input() {
     }
     assert!(!w.launch(4., 0.));
 }
+
+#[test]
+fn custom_bursts_expire_and_obey_cap() {
+    let mut w = Simulation::new(&empty());
+    w.burst.count = 64;
+    w.burst.life = 0.25;
+    for _ in 0..80 {
+        w.emit(Vec2::ZERO);
+    }
+    assert_eq!(w.sparks.len(), 4096);
+    w.age_sparks(0.26);
+    assert!(w.sparks.is_empty());
+}

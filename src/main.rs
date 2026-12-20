@@ -1,9 +1,12 @@
 mod art;
 mod browser;
 mod editor;
+mod effects;
 mod history;
+mod launch;
 mod project;
 mod signal;
+mod tiles;
 use graphics::Camera;
 const SIZE: Vec2 = Vec2::new(WIDTH, HEIGHT);
 use eframe::egui::{self, Color32 as C, Vec2 as Size};
@@ -28,6 +31,7 @@ struct DropLab {
     camera: Camera,
     scene: Scene,
     sim: Simulation,
+    watch: launch::Watch,
     launch: mlua::Function,
     _lua: mlua::Lua,
     audio: Option<(OutputStream, OutputStreamHandle)>,
@@ -58,6 +62,7 @@ impl DropLab {
             camera: Camera::fit(SIZE),
             sim: Simulation::new(&scene),
             scene,
+            watch: Default::default(),
             launch,
             _lua: lua,
             audio,
@@ -75,22 +80,25 @@ impl DropLab {
         self.shots = 0;
         self.paused = false;
     }
-    fn tone(&self, hz: f32) {
+    fn tone(&self, hz: f32, scoring: bool) {
         if self.sound {
             if let Some((_, handle)) = &self.audio {
                 let wave = rodio::source::SineWave::new(hz)
                     .take_duration(Duration::from_millis(105))
                     .fade_in(Duration::from_millis(6))
-                    .amplify(0.055);
+                    .amplify(0.075 * self.browser.style.effects.gain(scoring));
                 let _ = handle.play_raw(wave);
             }
         }
     }
     fn fire(&mut self, x: f32) {
-        match self.launch.call::<f32>(x) {
+        match launch::sample(&self.browser.style.curve, x)
+            .map(Ok)
+            .unwrap_or_else(|| self.launch.call::<f32>(x))
+        {
             Ok(v) if self.sim.launch(x, v) => {
                 self.shots += 1;
-                self.tone(330.);
+                self.tone(330., false);
             }
             Ok(_) => self.status = "Launch rejected. Check velocity or ball limit.".into(),
             Err(e) => self.status = e.to_string(),
@@ -107,6 +115,7 @@ impl DropLab {
             .and_then(|s| Ok((Scene::parse(&s)?, browser::Style::load(&s)?)))
         {
             Ok((s, style)) => {
+                self.watch = Default::default();
                 self.browser.style = style;
                 self.scene = s;
                 self.history = Default::default();
@@ -235,6 +244,7 @@ impl DropLab {
         });
         if ui.button("Restore factory board").clicked() {
             self.scene = Scene::parse(BOARD).unwrap();
+            self.watch = Default::default();
             self.browser.style = browser::Style::load(BOARD).unwrap();
             self.history = Default::default();
             self.editor.clear();
@@ -246,6 +256,8 @@ impl DropLab {
         } else {
             ui.label("Audio unavailable");
         }
+        self.effects_panel(ui);
+        self.watch.panel(ui, &mut self.browser.style.curve);
         ui.label(&self.status);
     }
     fn board(&mut self, ui: &mut egui::Ui) {
@@ -329,8 +341,12 @@ impl DropLab {
         for s in &self.sim.sparks {
             paint.circle_filled(
                 pos(s.position.x, s.position.y),
-                k * s.remaining * 0.17,
-                GOLD,
+                k * s.settings.size * s.remaining / s.settings.life,
+                C::from_rgb(
+                    s.settings.color[0],
+                    s.settings.color[1],
+                    s.settings.color[2],
+                ),
             );
         }
         if self.paused && !self.edit {
@@ -346,6 +362,9 @@ impl DropLab {
 }
 impl eframe::App for DropLab {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.workspace.player {
+            self.watch.poll(ctx, &mut self.browser.style.curve);
+        }
         self.projects(ctx);
         if let Some(signal) = &mut self.workspace.signal {
             signal.show(ctx, self.workspace.player, self.workspace.open);
@@ -360,11 +379,16 @@ impl eframe::App for DropLab {
         if !self.workspace.open && !self.edit && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.paused = !self.paused;
         }
+        self.sim.burst = self.browser.style.effects.burst;
+        if (self.edit || self.paused) && !self.sim.sparks.is_empty() {
+            self.sim.age_sparks(ctx.input(|i| i.unstable_dt.min(0.1)));
+            ctx.request_repaint();
+        }
         if !self.workspace.open && !self.paused && !self.edit {
             for x in self.sim.advance(ctx.input(|i| i.unstable_dt)) {
                 let n = points(x);
                 self.score += n;
-                self.tone(490. + n as f32 * 4.);
+                self.tone(490. + n as f32 * 4., true);
             }
             if self.sim.active() > 0 || !self.sim.sparks.is_empty() {
                 ctx.request_repaint();

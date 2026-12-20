@@ -9,6 +9,10 @@ pub struct Style {
     pub ball: String,
     pub peg: String,
     pub fps: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<f32>,
+    #[serde(default)]
+    pub effects: crate::effects::Effects,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -16,6 +20,8 @@ impl Default for Style {
             ball: "Orbit".into(),
             peg: "Jade".into(),
             fps: 12,
+            curve: vec![],
+            effects: Default::default(),
         }
     }
 }
@@ -30,6 +36,8 @@ impl Style {
             .map_err(|e| e.to_string())?
             .style;
         s.fps = s.fps.clamp(1, 30);
+        crate::launch::validate(&s.curve)?;
+        s.effects.validate()?;
         Ok(s)
     }
 }
