@@ -1,6 +1,16 @@
 use super::*;
 use std::path::PathBuf;
 
+fn launcher_empty_message(is_empty: bool, matches: usize) -> Option<&'static str> {
+    if is_empty {
+        Some("No saved snapshots in projects/")
+    } else if matches == 0 {
+        Some("No projects match your search")
+    } else {
+        None
+    }
+}
+
 impl DropLab {
     pub fn launcher(&mut self, ctx: &egui::Context) {
         let mut choice = None;
@@ -239,8 +249,15 @@ impl DropLab {
                             open = Some(path.clone());
                         }
                     }
-                    if count == 0 {
-                        ui.weak("No matching snapshots in projects/");
+                    if let Some(message) =
+                        launcher_empty_message(self.workspace.entries.is_empty(), count)
+                    {
+                        ui.weak(message);
+                        if !self.workspace.entries.is_empty()
+                            && ui.button("Clear search").clicked()
+                        {
+                            self.workspace.filter.clear();
+                        }
                     }
                     if let Some(p) = open {
                         match project::Project::read(&p) {
@@ -267,4 +284,17 @@ fn launcher_renders_without_opening_a_game() {
     assert!(ctx.tessellate(out.shapes,out.pixels_per_point).iter().any(|p|matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id==id&&!m.indices.is_empty())));
     app.switch_project(project::Project::sample());
     assert!(!app.workspace.start);
+}
+
+#[test]
+fn launcher_distinguishes_empty_workspace_from_no_matches() {
+    assert_eq!(
+        launcher_empty_message(true, 0),
+        Some("No saved snapshots in projects/")
+    );
+    assert_eq!(
+        launcher_empty_message(false, 0),
+        Some("No projects match your search")
+    );
+    assert_eq!(launcher_empty_message(false, 1), None);
 }
