@@ -9,7 +9,7 @@ try {
     $exe = Join-Path $metadata.target_directory "$profile/vay-engine.exe"
     New-Item -ItemType Directory -Force -Path dist | Out-Null
     $zip = if ($DebugBuild) { 'dist/VAY-Engine-Debug.zip' } else { 'dist/VAY-Engine-Windows.zip' }
-    Compress-Archive -Path $exe -DestinationPath $zip -Force
+    Compress-Archive -Path $exe, 'LICENSE', 'BRANDING.md', 'THIRD_PARTY.txt' -DestinationPath $zip -Force
     $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
     try {
         $entry = $archive.GetEntry('vay-engine.exe')

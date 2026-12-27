@@ -37,19 +37,25 @@ jobs:
             & "./dist/$game/vay-player.exe" --check-game
             if ($LASTEXITCODE -ne 0) { throw "Invalid bundle for $game" }
           }
+          $notices = @('LICENSE', 'BRANDING.md', 'THIRD_PARTY.txt')
+          foreach ($dir in @('dist/SignalRun','dist/CopperCrossing','dist/Portable')) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Copy-Item -Path $notices -Destination $dir
+          }
+          Copy-Item target/release/vay-engine.exe, docs/Guide.md -Destination dist/Portable
       - name: Save VAY-Engine-Portable
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: VAY-Engine-Portable-Windows-1.0.1
-          path: target/release/vay-engine.exe
+          name: VAY-Engine-Portable-Windows-1.1.0
+          path: dist/Portable/
           if-no-files-found: error
           retention-days: 14
       - name: Save SignalRun
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: SignalRun-Windows-1.0.1
+          name: SignalRun-Windows-1.1.0
           path: dist/SignalRun/
           if-no-files-found: error
           retention-days: 14
@@ -57,7 +63,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: CopperCrossing-Windows-1.0.1
+          name: CopperCrossing-Windows-1.1.0
           path: dist/CopperCrossing/
           if-no-files-found: error
           retention-days: 14
@@ -73,7 +79,35 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: VAY-Engine-Installer-Windows-1.0.1
-          path: dist/VAY-Engine-1.0.1-Setup.exe
+          name: VAY-Engine-Installer-Windows-1.1.0
+          path: dist/VAY-Engine-1.1.0-Setup.exe
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release VAY Engine 1.1.0 under MIT'
+    needs: [test, windows-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish verified Windows packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          mkdir release
+          for path in packages/*; do
+            name=$(basename "$path")
+            (cd "$path" && zip -qr "../../release/$name.zip" .)
+          done
+          cd release
+          test "$(ls *.zip | wc -l)" -eq 4
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create v1.1.0 --target "$GITHUB_SHA" --title "VAY Engine 1.1.0" \
+            --notes "First MIT release of the VAY 2D editor. Download the Windows x64 installer or portable build, or try Copper Crossing and Signal Run as standalone games. Extract the full ZIP before starting. Builds are unsigned. Only open trusted scripts and projects. See the README for the user guide, branding terms and contribution instructions." \
+            *.zip SHA256SUMS.txt

@@ -1,7 +1,7 @@
 [Setup]
 AppId=VAYEngine.Desktop
 AppName=VAY Engine
-AppVersion=1.0.1
+AppVersion=1.1.0
 AppPublisher=VAY Studios
 DefaultDirName={localappdata}\Programs\VAY Engine
 DefaultGroupName=VAY Engine
@@ -9,7 +9,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=VAY-Engine-1.0.1-Setup
+OutputBaseFilename=VAY-Engine-1.1.0-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -20,6 +20,9 @@ DisableProgramGroupPage=yes
 Name: "{localappdata}\VAY Engine\Workspace"; Flags: uninsneveruninstall
 
 [Files]
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\BRANDING.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\vay-engine.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\Guide.md"; DestDir: "{app}"; Flags: ignoreversion
 

@@ -1,8 +1,14 @@
 <img src="docs/terminal.png" width="320" alt="VAY in copper and teal terminal blocks">
 
-# VAY Engine 1.0.1
+# VAY Engine 1.1.0
 
-A private Rust engine for 2D games at VAY Studios. Start with **Blank 2D scene** or open **Copper Crossing** to inspect a complete platformer. **Drop Lab** and **Signal Run** retain their dedicated editors.
+Build 2D games in a Rust editor with Lua scripting, Rapier physics and a wgpu renderer. Start with **Blank 2D scene** or open **Copper Crossing** to inspect a complete platformer. **Drop Lab** and **Signal Run** retain their dedicated editors.
+
+[Windows downloads](https://github.com/vaytechlounge/VAY-Engine/releases) · [User guide](docs/Guide.md) · [Discussions](https://github.com/vaytechlounge/VAY-Engine/discussions) · [Discord](https://discord.gg/5cuchxRfgN) · [Contribute](CONTRIBUTING.md)
+
+![Copper Crossing in the VAY scene editor, rendered headlessly](docs/editor.png)
+
+**Try it in five minutes.** Open Copper Crossing, press Play and collect the pickups. Stop, move a hazard and play again. Use Projects & export to save a snapshot or export a standalone player. Only open trusted projects and scripts.
 
 Run `bash scripts/vay.sh` or `cargo run --locked -- --banner` for the [source engraving](src/main.rs) without opening the editor. The launcher and toolbar logo use the same block lettering.
 
@@ -17,9 +23,9 @@ Run `bash scripts/vay.sh` or `cargo run --locked -- --banner` for the [source en
 | Drop Lab | Edit a Rapier pegboard with animated sprites, sound and finish effects. |
 | Signal Run | Paint terrain and change a timed collection game with Lua. |
 
-## Private Windows builds
+## Windows builds
 
-On private pushes to main, [Engine checks](https://github.com/vaytechlounge/VAY-Engine/actions/workflows/ci.yml) builds optimized x64 binaries and retains the installer, portable editor and two standalone games for 14 days. These builds are unsigned. The installer is per-user. The portable editor writes to the working directory.
+On pushes to main, [Engine checks](https://github.com/vaytechlounge/VAY-Engine/actions/workflows/ci.yml) builds optimized x64 binaries and retains the installer, portable editor and two standalone games for 14 days. These builds are unsigned. The installer is per-user. The portable editor writes to the working directory.
 
 ## Run on Windows
 
@@ -53,9 +59,11 @@ The installer definition is in [packaging/VAY.iss](packaging/VAY.iss). The relea
 
 Version 1 reads v0.9 single-scene builder projects as one-scene sequences. New project files can reference code and multiple scenes. Keep old backups when switching editor versions. The maximum serialized project size is 8 MiB.
 
-## Distribution status
+## License and community
 
-This is a private development build. No public license has been selected. Before sharing externally, review the code license, VAY logo and sprite permissions, dependency notices, and any assets included with a game. Commercial game projects remain separate.
+The engine and original examples use the [MIT license](LICENSE). See [VAY branding](BRANDING.md) for the logo and [third-party notices](THIRD_PARTY.txt) for Windows dependencies. Include the relevant notices with exported players. Report sensitive issues through the [security policy](SECURITY.md).
+
+New to Rust? Try a tutorial, reproduce an editor issue or show us your first level in [Discussions](https://github.com/vaytechlounge/VAY-Engine/discussions).
 
 ## Architecture
 
@@ -72,8 +80,14 @@ Run `cargo fmt --check`, `cargo test --locked` and `cargo build --locked` before
 
 ## Roadmap
 
-1. Improve per-object editing and undo for physics settings.
-2. Extend the pilot light to multiple sources and support custom terrain textures.
-3. Prototype a separate 3D viewport with depth testing, glTF meshes, lighting and Rapier 3D. Keep the 2D example working throughout.
+These are development goals. The current release focuses on 2D.
 
-Commercial games live in separate repositories and have no build dependency on this prototype.
+| Target | Focus |
+| --- | --- |
+| 1.2 | Improve physics editing, undo and sprite animation |
+| 1.3 | Add project templates and explore a plugin API |
+| 1.4 | Evaluate Steam distribution and desktop compatibility |
+| 1.5 | Prototype a separate 3D viewport with depth testing and glTF |
+| 2.0 | Extend the editor to 3D lighting and physics |
+
+Commercial VAY Studios games remain separate from the engine.
