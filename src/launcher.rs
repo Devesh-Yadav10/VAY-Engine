@@ -344,10 +344,10 @@ fn launcher_search_empty_state_is_rendered_and_clearable_in_a_small_window() {
     assert!(text_position(&empty, "No saved snapshots in projects/").is_some());
     assert!(text_position(&empty, "Clear search").is_none());
 
-    app.workspace.entries = vec![PathBuf::from("Copper Crossing.json")];
-    app.workspace.filter = "copper".into();
+    app.workspace.entries = vec![PathBuf::from("Launcher Fixture.json")];
+    app.workspace.filter = "fixture".into();
     let matching = render(&ctx, &mut app, vec![]);
-    assert!(text_position(&matching, "Copper Crossing").is_some());
+    assert!(text_position(&matching, "Launcher Fixture").is_some());
     assert!(text_position(&matching, "No projects match your search").is_none());
 
     app.workspace.filter = "missing".into();
@@ -381,4 +381,5 @@ fn launcher_search_empty_state_is_rendered_and_clearable_in_a_small_window() {
     assert!(app.workspace.filter.is_empty());
     let cleared = render(&ctx, &mut app, vec![]);
     assert!(text_position(&cleared, "No projects match your search").is_none());
+    assert!(text_position(&cleared, "Launcher Fixture").is_some());
 }
