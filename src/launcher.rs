@@ -253,8 +253,7 @@ impl DropLab {
                         launcher_empty_message(self.workspace.entries.is_empty(), count)
                     {
                         ui.weak(message);
-                        if !self.workspace.entries.is_empty()
-                            && ui.button("Clear search").clicked()
+                        if !self.workspace.entries.is_empty() && ui.button("Clear search").clicked()
                         {
                             self.workspace.filter.clear();
                         }
